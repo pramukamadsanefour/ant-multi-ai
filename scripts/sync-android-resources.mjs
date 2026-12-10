@@ -4,8 +4,8 @@ const source = new URL("../src-tauri/icons/android/", import.meta.url);
 const destination = new URL("../src-tauri/gen/android/app/src/main/res/", import.meta.url);
 const configPath = new URL("../src-tauri/tauri.conf.json", import.meta.url);
 const { productName } = JSON.parse(readFileSync(configPath, "utf8"));
-const zhAppLabel = (productName || "叠号").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-const enAppLabel = "Diehao";
+// Nama aplikasi Ant Multi AI dipakai untuk semua locale (default, id, zh).
+const appLabel = (productName || "Ant Multi AI").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 cpSync(source, destination, { recursive: true });
 
@@ -17,12 +17,14 @@ const replaceLabels = (xml, label) =>
     (_match, openingTag, closingTag) => `${openingTag}"${label}"${closingTag}`,
   );
 
-const defaultStrings = replaceLabels(strings, enAppLabel);
+const defaultStrings = replaceLabels(strings, appLabel);
 if (defaultStrings !== strings) {
   writeFileSync(stringsPath, defaultStrings);
 }
 
-const zhDir = new URL("values-zh/", destination);
-mkdirSync(zhDir, { recursive: true });
-const zhStringsPath = new URL("strings.xml", zhDir);
-writeFileSync(zhStringsPath, replaceLabels(strings, zhAppLabel));
+for (const localeDir of ["values-zh/", "values-in/"]) {
+  const dir = new URL(localeDir, destination);
+  mkdirSync(dir, { recursive: true });
+  const localeStringsPath = new URL("strings.xml", dir);
+  writeFileSync(localeStringsPath, replaceLabels(strings, appLabel));
+}

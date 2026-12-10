@@ -1,4 +1,4 @@
-package com.ldjx.accountmanager
+package id.bona.antmultiai
 
 import android.net.Uri
 import app.tauri.plugin.Channel

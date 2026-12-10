@@ -36,7 +36,7 @@ use tokio::sync::Mutex;
 use url::Url;
 use uuid::Uuid;
 
-pub const APP_TITLE: &str = "叠号";
+pub const APP_TITLE: &str = "Ant Multi AI";
 const MAX_GROUP_MEMBERS: usize = 30;
 const BROWSER_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const REVIEW_INLINE_CHAR_LIMIT: usize = 1200;
@@ -6729,11 +6729,11 @@ impl SessionManager {
         "Enable system notifications or a notification sound.",
       ).to_string());
     }
-    let title = self.notification_text("叠号 · 通知测试", "叠号 · Test notification");
+    let title = self.notification_text("Ant Multi AI · 通知测试", "Ant Multi AI · Test notification");
     let body = self.notification_text("AI 回复通知已启用", "AI reply notifications are enabled.");
     let permission_error = self.notification_text(
-      "系统通知权限未授予，请在系统设置中允许「叠号」发送通知",
-      "Allow notifications for 叠号 in your system settings.",
+      "系统通知权限未授予，请在系统设置中允许「Ant Multi AI」发送通知",
+      "Allow notifications for Ant Multi AI in your system settings.",
     );
     let send_error = self.notification_text("发送测试通知失败", "Failed to send test notification");
     let task_error = self.notification_text("通知任务异常", "Notification task failed");
@@ -12921,7 +12921,7 @@ impl SessionManager {
           let html = Self::format_dot_oauth_callback_html(
             false,
             "授权校验失败",
-            "回调缺少授权码或 state 不匹配，请返回「叠号」重新发起登录。",
+            "回调缺少授权码或 state 不匹配，请返回「Ant Multi AI」重新发起登录。",
           );
           let resp = format!(
             "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -12945,7 +12945,7 @@ impl SessionManager {
             let html = Self::format_dot_oauth_callback_html(
               true,
               "授权成功，可关闭此标签页",
-              "已完成 ChatGPT Dot 凭据同步，请返回「叠号」继续对话。",
+              "已完成 ChatGPT Dot 凭据同步，请返回「Ant Multi AI」继续对话。",
             );
             let resp = format!(
               "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -13976,10 +13976,10 @@ impl SessionManager {
           }
           let now_check = now_ms();
           let Some(host) = locked.remote_hosts.get(target_id) else {
-            return Err("目标电脑当前离线，请确认电脑端叠号已启动并连接同步".to_string());
+            return Err("目标电脑当前离线，请确认电脑端Ant Multi AI已启动并连接同步".to_string());
           };
           if now_check.saturating_sub(host.last_seen_ms) > 120_000 {
-            return Err("目标电脑心跳已超时，请确认电脑端叠号保持运行".to_string());
+            return Err("目标电脑心跳已超时，请确认电脑端Ant Multi AI保持运行".to_string());
           }
           if !host.remote_control_enabled {
             return Err("目标电脑尚未在设置中开启「允许远程控制」".to_string());
@@ -15123,10 +15123,10 @@ impl SessionManager {
           }
           let now_check = now_ms();
           let Some(host) = locked.remote_hosts.get(target_id) else {
-            return Err("目标电脑当前离线，请确认电脑端叠号已启动并连接同步".to_string());
+            return Err("目标电脑当前离线，请确认电脑端Ant Multi AI已启动并连接同步".to_string());
           };
           if now_check.saturating_sub(host.last_seen_ms) > 120_000 {
-            return Err("目标电脑心跳已超时，请确认电脑端叠号保持运行".to_string());
+            return Err("目标电脑心跳已超时，请确认电脑端Ant Multi AI保持运行".to_string());
           }
           if !host.remote_control_enabled {
             return Err("目标电脑尚未在设置中开启「允许远程控制」".to_string());
@@ -31352,7 +31352,7 @@ impl SessionManager {
       .map_err(|err| err.to_string())?
       .map_err(|err| format!("保存文件失败: {err}"))?;
       let name = destination.file_name().unwrap_or_default().to_string_lossy();
-      Ok(format!("叠号/Downloads/{name}"))
+      Ok(format!("Ant Multi AI/Downloads/{name}"))
     }
   }
 
@@ -35297,7 +35297,7 @@ impl SessionManager {
           && crate::protocol_xiaodou::extract_xiaodou_session(&cookie_header).is_none())
     };
     if missing_auth {
-      return Err("该账号登录态缺失或已过期，请先在叠号中重新登录".to_string());
+      return Err("该账号登录态缺失或已过期，请先在Ant Multi AI中重新登录".to_string());
     }
 
     let outcome = tokio::select! {

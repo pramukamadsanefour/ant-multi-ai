@@ -1,0 +1,115 @@
+# Android Hello — Ant Multi AI (Tahap 0)
+# Meniru job `android` di .github/workflows/release.yml (versi SDK/NDK/Rust di-pin sama).
+# Tujuannya SATU: membuktikan rantai build dan menghasilkan APK debug "hello"
+# yang bisa dipasang di HP Kakak. Tanpa push ke repo + 4 secret keystore,
+# workflow ini tidak bisa jalan — lihat replica/tahap-0-report.md.
+name: Android Hello
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+    inputs:
+      android_variant:
+        description: Android build type
+        type: choice
+        options: [debug, release]
+        default: debug
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      NDK_VERSION: 28.2.13676358
+      BUILD_TOOLS: 37.0.0
+      APK_VARIANT: ${{ github.ref_type == 'tag' && 'release' || inputs.android_variant || 'debug' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: src-tauri/mobile-sing-box/go.sum
+      - name: Install Android SDK and NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37.0" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - run: npm ci
+      - run: npm run tauri -- android init --ci --skip-targets-install
+      - name: Build test APK
+        if: env.APK_VARIANT == 'debug'
+        run: |
+          ok=0
+          for attempt in 1 2 3; do
+            if npm run tauri -- android build --debug --apk --ci; then
+              ok=1
+              break
+            fi
+            echo "Android debug APK build failed on attempt $attempt, retrying..." >&2
+            sleep 20
+          done
+          if [ "$ok" -ne 1 ]; then
+            exit 1
+          fi
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk "$RUNNER_TEMP/ant-multi-ai-debug.apk"
+      - name: Build release APK
+        if: env.APK_VARIANT == 'release'
+        run: |
+          ok=0
+          for attempt in 1 2 3; do
+            if npm run tauri -- android build --apk --ci; then
+              ok=1
+              break
+            fi
+            echo "Android release APK build failed on attempt $attempt, retrying..." >&2
+            sleep 20
+          done
+          if [ "$ok" -ne 1 ]; then
+            exit 1
+          fi
+      - name: Sign release APK
+        if: env.APK_VARIANT == 'release'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          : "${ANDROID_KEYSTORE_BASE64:?Missing release keystore}"
+          keystore="$RUNNER_TEMP/android-release.keystore"
+          trap 'rm -f "$keystore"' EXIT
+          printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
+            --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$RUNNER_TEMP/ant-multi-ai-release.apk" \
+            src-tauri/gen/android/app/build/outputs/apk/universal/release/*-unsigned.apk
+      - name: Verify APK signature
+        run: '"$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify "$RUNNER_TEMP"/ant-multi-ai-*.apk'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ant-multi-ai-universal-${{ env.APK_VARIANT }}
+          path: ${{ runner.temp }}/ant-multi-ai-*.apk
+          if-no-files-found: error

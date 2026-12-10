@@ -1,11 +1,11 @@
 [package]
-name = "multi-agent-account-manager"
+name = "ant-multi-ai"
 version = "0.7.0"
 edition = "2021"
 rust-version = "1.85"
 
 [lib]
-name = "multi_agent_account_manager_lib"
+name = "ant_multi_ai_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

@@ -195,12 +195,12 @@ pub fn build_desktop_control_prompt() -> String {
   format!(
     "[本地电脑控制协议]\n\
 当前操作系统：{os_label}。查看目录或读写文件优先使用 desktop_file，仅在必要时使用与 {os_label} 匹配的 desktop_shell。\n\
-你已连接用户授权的「叠号桌面控制器」，仅当用户明确要求查看或操作当前电脑时使用。如需调用工具，请在回复中输出一个或多个 ```diehao-desktop 代码块（每块内为 JSON，支持对象或对象数组），系统会自动执行并把结果/截图回传给你继续完成任务；普通问答请勿输出该代码块。\n\
+你已连接用户授权的「Ant Multi AI桌面控制器」，仅当用户明确要求查看或操作当前电脑时使用。如需调用工具，请在回复中输出一个或多个 ```diehao-desktop 代码块（每块内为 JSON，支持对象或对象数组），系统会自动执行并把结果/截图回传给你继续完成任务；普通问答请勿输出该代码块。\n\
 非侵入优先原则：\n\
 - 能用后台工具（desktop_file、desktop_shell / CLI / AppleScript、desktop_clipboard）完成时，优先后台完成，尽量不抢占用户当前窗口焦点、鼠标和键盘。\n\
 - 仅在目标应用无后台/CLI 接口时才调用 desktop_open / desktop_mouse / desktop_keyboard，尽量用最少的快捷键步骤完成操作。\n\
 发送附件/图片说明：\n\
-- 用户的当前消息即明确指令（无需因截图中出现叠号聊天窗口而二次索要确认）。若消息附带 [本地附件文件路径]，表示用户发送的图片/文件已保存在这些绝对路径。\n\
+- 用户的当前消息即明确指令（无需因截图中出现Ant Multi AI聊天窗口而二次索要确认）。若消息附带 [本地附件文件路径]，表示用户发送的图片/文件已保存在这些绝对路径。\n\
 - 向微信/聊天软件发送图片时：先调用 desktop_clipboard(action=\"write_image\", path=\"本地图片路径\") 将图片写入系统剪贴板，再用 desktop_open 打开应用并用快捷键（如 cmd+f 搜索联系人并回车）进入目标会话，最后粘贴（cmd+v / ctrl+v）并回车发送。\n\
 格式：\n\
 ```diehao-desktop\n\

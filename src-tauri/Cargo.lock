@@ -93,6 +93,57 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 
 [[package]]
+name = "ant-multi-ai"
+version = "0.7.0"
+dependencies = [
+ "aes-gcm",
+ "arboard",
+ "base64 0.22.1",
+ "block2",
+ "enigo",
+ "futures-util",
+ "hmac",
+ "hyper-util",
+ "if-addrs",
+ "image",
+ "libloading 0.7.4",
+ "native-tls",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
+ "open",
+ "pbkdf2",
+ "qrcode",
+ "rand 0.8.8",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "snow",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-account-session",
+ "tauri-plugin-dialog",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-notification",
+ "tauri-runtime",
+ "tokio",
+ "tokio-native-tls",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "url",
+ "uuid",
+ "webpki-roots 1.0.12",
+ "webview2-com",
+ "windows 0.62.2",
+ "wry",
+ "xcap",
+]
+
+[[package]]
 name = "anyhow"
 version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3086,57 +3137,6 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "multi-agent-account-manager"
-version = "0.7.0"
-dependencies = [
- "aes-gcm",
- "arboard",
- "base64 0.22.1",
- "block2",
- "enigo",
- "futures-util",
- "hmac",
- "hyper-util",
- "if-addrs",
- "image",
- "libloading 0.7.4",
- "native-tls",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "objc2-web-kit",
- "open",
- "pbkdf2",
- "qrcode",
- "rand 0.8.8",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.10.9",
- "snow",
- "tauri",
- "tauri-build",
- "tauri-plugin-account-session",
- "tauri-plugin-dialog",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-notification",
- "tauri-runtime",
- "tokio",
- "tokio-native-tls",
- "tokio-rustls",
- "tokio-tungstenite",
- "url",
- "uuid",
- "webpki-roots 1.0.12",
- "webview2-com",
- "windows 0.62.2",
- "wry",
- "xcap",
 ]
 
 [[package]]

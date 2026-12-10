@@ -30,7 +30,7 @@ abstract class BuildSingBox @Inject constructor(
 }
 
 android {
-    namespace = "com.ldjx.accountmanager.session"
+    namespace = "id.bona.antmultiai.session"
     compileSdk = 36
 
     defaultConfig {

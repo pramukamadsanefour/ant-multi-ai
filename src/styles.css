@@ -1,23 +1,23 @@
 :root {
-  --rail-bg: #f2f5fa;
-  --rail-hover: #e7ecf5;
-  --rail-active: #e3eeff;
+  --rail-bg: #eff3e6;
+  --rail-hover: #e4ebd8;
+  --rail-active: #dcebd2;
   --list-bg: #ffffff;
-  --stage-bg: #f7f9fc;
-  --card-hover: #f5f8fc;
-  --card-active: #eff6ff;
-  --card-active-border: #c7dfff;
-  --border: #e6ebf2;
-  --border-strong: #d0dae7;
-  --text-main: #111827;
-  --text-sub: #64748b;
-  --text-muted: #94a3b8;
-  --primary: #0064e0;
-  --primary-hover: #0054bd;
-  --primary-soft: rgba(0, 100, 224, 0.11);
-  --online: #10b981;
-  --danger: #ef4444;
-  --danger-hover: #dc2626;
+  --stage-bg: #f7f9f2;
+  --card-hover: #f2f7ec;
+  --card-active: #eaf5e4;
+  --card-active-border: #b7ddab;
+  --border: #e3e9d8;
+  --border-strong: #cbd5b8;
+  --text-main: #17211a;
+  --text-sub: #5b6b5a;
+  --text-muted: #647264;
+  --primary: #15803d;
+  --primary-hover: #166534;
+  --primary-soft: rgba(21, 128, 61, 0.11);
+  --online: #15803d;
+  --danger: #dc2626;
+  --danger-hover: #b91c1c;
   --danger-soft: #fef2f2;
   --warn-bg: #fffbeb;
   --warn-border: #fde68a;
@@ -29,7 +29,7 @@
   --card-bg: var(--list-bg);
   --panel-bg: var(--stage-bg);
   --text: var(--text-main);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   font-size: 13.5px;
   color: var(--text-main);
   user-select: none;
@@ -871,9 +871,9 @@ body,
 }
 
 .account-row.active .shortcut-pill {
-  background: #e0edff;
-  color: #0064e0;
-  border-color: #bcd9ff;
+  background: #eaf5e4;
+  color: #15803d;
+  border-color: #b7ddab;
 }
 
 .proxy-pill {
@@ -2701,28 +2701,28 @@ body,
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --rail-bg: #111622;
-  --rail-hover: #1b2234;
-  --rail-active: #1d2d4e;
-  --list-bg: #151b28;
-  --stage-bg: #0f141f;
-  --card-hover: #1b2334;
-  --card-active: #1a2a47;
-  --card-active-border: #2e538d;
-  --border: #252f44;
-  --border-strong: #33415c;
-  --text-main: #f1f5f9;
-  --text-sub: #94a3b8;
-  --text-muted: #64748b;
-  --primary: #3b82f6;
-  --primary-hover: #2563eb;
-  --primary-soft: rgba(59, 130, 246, 0.22);
-  --online: #10b981;
+  --rail-bg: #111a13;
+  --rail-hover: #1a261e;
+  --rail-active: #1d3024;
+  --list-bg: #151d17;
+  --stage-bg: #0e1510;
+  --card-hover: #1a261e;
+  --card-active: #1c3325;
+  --card-active-border: #2f5d3d;
+  --border: #26332a;
+  --border-strong: #37493c;
+  --text-main: #eff5ec;
+  --text-sub: #a7b5a4;
+  --text-muted: #7a8a78;
+  --primary: #4ade80;
+  --primary-hover: #22c55e;
+  --primary-soft: rgba(74, 222, 128, 0.22);
+  --online: #4ade80;
   --danger: #f87171;
   --danger-hover: #ef4444;
   --danger-soft: rgba(239, 68, 68, 0.16);
-  --warn-bg: rgba(245, 158, 11, 0.14);
-  --warn-border: rgba(245, 158, 11, 0.35);
+  --warn-bg: #2e2008;
+  --warn-border: #b45309;
   --warn-text: #fcd34d;
   --accent: var(--primary);
   --bg: var(--stage-bg);
@@ -2735,13 +2735,13 @@ body,
 
 :root[data-theme="dark"] .rail-logo-box,
 :root[data-theme="dark"] .stage-logo-tile {
-  background: #1f293d;
+  background: #1d3024;
   border-color: var(--border-strong);
 }
 
 :root[data-theme="dark"] .rail-btn.active .rail-logo-box {
-  border-color: rgba(59, 130, 246, 0.55);
-  box-shadow: 0 3px 9px rgba(59, 130, 246, 0.2);
+  border-color: rgba(74, 222, 128, 0.55);
+  box-shadow: 0 3px 9px rgba(74, 222, 128, 0.2);
 }
 
 :root[data-theme="dark"] .rail-pending-tag,

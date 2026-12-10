@@ -588,7 +588,7 @@ where
     "Linux"
   };
   let base_sys = if system_prompt.trim().is_empty() {
-    "你是运行在「叠号」中的桌面智能控制助手。"
+    "你是运行在「Ant Multi AI」中的桌面智能控制助手。"
   } else {
     system_prompt.trim()
   };
@@ -599,7 +599,7 @@ where
     2. 非侵入优先：凡是能通过后台工具（desktop_browser、desktop_file、desktop_shell / CLI / AppleScript、desktop_clipboard 或已挂载的 MCP 扩展工具）完成的任务，优先后台完成，避免抢占用户当前鼠标、键盘与窗口焦点；仅在目标应用没有后台/CLI 接口时再使用 desktop_open / desktop_mouse / desktop_keyboard，并尽量用快捷键以最少步骤完成。\n\
     3. 定位窗口按钮/输入框前，优先调用 desktop_ui_tree 获取原生控件树与精确坐标；需要视觉确认或控件树不足时再调用 desktop_screenshot。\n\
     4. 查找网页文档、下载链接或搜索信息优先调用 desktop_browser（完全后台不弹窗）；目录浏览与文件读写优先使用 desktop_file，仅在必要时使用与 {os_label} 匹配的 desktop_shell 命令。\n\
-    5. 用户在当前聊天消息中发出的指令和附带的 [本地附件文件路径] 均已获得明确授权；不要仅因截图中看到叠号自身聊天窗口而向用户重复确认。需要往微信等软件发送用户附带的图片时，先用 desktop_clipboard(action=\"write_image\", path=\"本地图片路径\") 复制图片到剪贴板，再用 desktop_open 打开/切换目标应用（若尚未切到前台可再次激活），用快捷键（如 cmd+f 搜索联系人并回车）聚焦目标会话后粘贴（cmd+v / ctrl+v）并回车发送。\n\
+    5. 用户在当前聊天消息中发出的指令和附带的 [本地附件文件路径] 均已获得明确授权；不要仅因截图中看到Ant Multi AI自身聊天窗口而向用户重复确认。需要往微信等软件发送用户附带的图片时，先用 desktop_clipboard(action=\"write_image\", path=\"本地图片路径\") 复制图片到剪贴板，再用 desktop_open 打开/切换目标应用（若尚未切到前台可再次激活），用快捷键（如 cmd+f 搜索联系人并回车）聚焦目标会话后粘贴（cmd+v / ctrl+v）并回车发送。\n\
     6. 每次仅执行必要动作，完成后直接给出最终结果，不要复述工具调用轨迹。"
   );
 

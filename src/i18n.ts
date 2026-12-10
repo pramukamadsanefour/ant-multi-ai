@@ -1,22 +1,29 @@
 import { english } from "./locales/en";
+import { indonesian } from "./locales/id";
 
-export type AppLanguage = "zh-CN" | "en";
+export type AppLanguage = "zh-CN" | "en" | "id";
 
 const LANGUAGE_STORAGE_KEY = "maam_language";
-const translations: Readonly<Record<string, string>> = english;
+
+function currentTranslations(): Readonly<Record<string, string>> | null {
+  if (language === "en") return english;
+  if (language === "id") return indonesian;
+  return null;
+}
 
 function loadLanguage(): AppLanguage {
   try {
     const saved = localStorage.getItem(LANGUAGE_STORAGE_KEY);
-    if (saved === "zh-CN" || saved === "en") return saved;
+    if (saved === "zh-CN" || saved === "en" || saved === "id") return saved;
   } catch {
   }
+  if (/^id(?:-|$)/i.test(navigator.language)) return "id";
   return /^zh(?:-|$)/i.test(navigator.language) ? "zh-CN" : "en";
 }
 
 let language = loadLanguage();
 document.documentElement.lang = language;
-document.title = language === "en" ? "叠号 · AI Account Manager" : "叠号";
+document.title = "Ant Multi AI";
 
 export function getLanguage(): AppLanguage {
   return language;
@@ -25,7 +32,7 @@ export function getLanguage(): AppLanguage {
 export function setLanguage(next: AppLanguage): void {
   language = next;
   document.documentElement.lang = next;
-  document.title = next === "en" ? "叠号 · AI Account Manager" : "叠号";
+  document.title = "Ant Multi AI";
   try {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, next);
   } catch {
@@ -51,12 +58,14 @@ function interpolate(message: string, values: MessageValue[]): string {
 }
 
 export function t(source: string, ...values: MessageValue[]): string {
-  const message = language === "en" && Object.hasOwn(translations, source) ? translations[source] : source;
+  const table = currentTranslations();
+  const message = table && Object.hasOwn(table, source) ? table[source] : source;
   return interpolate(message, values);
 }
 
 export function tHtml(source: string, ...values: MessageValue[]): string {
-  const message = language === "en" && Object.hasOwn(translations, source) ? escapeHtml(translations[source]) : source;
+  const table = currentTranslations();
+  const message = table && Object.hasOwn(table, source) ? escapeHtml(table[source]) : source;
   return interpolate(message, values);
 }
 
@@ -493,12 +502,18 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
 ];
 
 export function tBackend(source: string): string {
-  if (language !== "en" || !source || !CJK_RE.test(source)) {
+  const table = currentTranslations();
+  if (!table || !source || !CJK_RE.test(source)) {
     return source;
   }
   const trimmed = source.trim();
-  if (Object.hasOwn(translations, trimmed)) {
-    return translations[trimmed];
+  if (Object.hasOwn(table, trimmed)) {
+    return table[trimmed];
+  }
+  // BACKEND_EXACT_EN / BACKEND_PATTERN_RULES hanya berisi terjemahan Inggris;
+  // untuk locale id, pesan backend yang belum diterjemahkan tampil zh dulu.
+  if (language !== "en") {
+    return source;
   }
   if (Object.hasOwn(BACKEND_EXACT_EN, trimmed)) {
     return BACKEND_EXACT_EN[trimmed];

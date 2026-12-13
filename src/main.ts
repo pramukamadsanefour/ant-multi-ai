@@ -1540,7 +1540,6 @@ const EXTERNAL_AGENT_PRESETS: Array<{
 const ICON_REFRESH = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>`;
 const ICON_EDIT = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
 const ICON_TRASH = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`;
-const ICON_USER_PLUS = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>`;
 const ICON_UPDATE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
 const ICON_SETTINGS = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
 const ICON_THEME_DARK = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
@@ -1573,7 +1572,6 @@ const ICON_DASHBOARD = `<svg width="20" height="20" viewBox="0 0 24 24" fill="no
 const ICON_TEMPLATE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>`;
 const ICON_HISTORY = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>`;
 const ICON_NOTEBOOK = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="8" y1="7" x2="16" y2="7"/><line x1="8" y1="11" x2="16" y2="11"/></svg>`;
-const ICON_BRAIN = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg>`;
 const ICON_NOTEBOOK_SM = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="8" y1="7" x2="15" y2="7"/></svg>`;
 
 const CUSTOM_SITE_PRESETS: Array<{ name: string; shortName: string; entryUrl: string; allowedHosts: string }> = [
@@ -1848,6 +1846,60 @@ systemDarkQuery.addEventListener("change", () => {
 });
 
 let snapshot: ManagerSnapshot | null = null;
+
+// Scope final pemilik (2026-12-11): Muse saja. Provider lain (hark, cue,
+// xiaodou, dot, instinct, grok, situs kustom, agen API/CLI) dicoret permanen.
+// Backend masih mengirim semuanya, jadi snapshot disaring di frontend pada
+// satu choke-point sebelum render. Data backend TIDAK diubah/dihapus.
+const MUSE_PROVIDER_ID: ProviderId = "muse";
+
+function sanitizeSnapshotForMuseOnly(state: ManagerSnapshot): void {
+  state.providers = state.providers
+    .filter((p) => p.id === MUSE_PROVIDER_ID)
+    .map((p) => ({ ...p, enabled: true }));
+  state.selectedProviderId = MUSE_PROVIDER_ID;
+  state.accounts = state.accounts.filter((a) => a.providerId === MUSE_PROVIDER_ID);
+  const museKeyOrNull = (key: AccountKey | null): AccountKey | null =>
+    key && key.providerId === MUSE_PROVIDER_ID ? key : null;
+  state.activeAccount = museKeyOrNull(state.activeAccount);
+  state.switchingAccount = museKeyOrNull(state.switchingAccount);
+  state.lastCommitted = museKeyOrNull(state.lastCommitted);
+  state.warmAccounts = state.warmAccounts.filter(
+    (k) => k.providerId === MUSE_PROVIDER_ID
+  );
+  state.pendingCleanup = state.pendingCleanup.filter(
+    (k) => k.providerId === MUSE_PROVIDER_ID
+  );
+  state.externalAgents = [];
+  state.customProviders = [];
+  state.cueDirectChats = (state.cueDirectChats ?? []).filter(
+    (c) => (c.providerId ?? "cue") === MUSE_PROVIDER_ID
+  );
+  state.accountErrors = (state.accountErrors ?? []).filter(
+    (e) => e.providerId === MUSE_PROVIDER_ID
+  );
+  state.conflicts = state.conflicts
+    .map((c) => ({
+      ...c,
+      providers: c.providers.filter((pid) => pid === MUSE_PROVIDER_ID),
+    }))
+    .filter((c) => c.providers.length > 0);
+  state.groupChats = state.groupChats.map((g) => ({
+    ...g,
+    members: g.members.filter((m) => m.providerId === MUSE_PROVIDER_ID),
+    memberRoles: (g.memberRoles ?? []).filter(
+      (r) => r.member.providerId === MUSE_PROVIDER_ID
+    ),
+    commander: museKeyOrNull(g.commander ?? null),
+    threadBindings: (g.threadBindings ?? []).filter(
+      (tb) => tb.member.providerId === MUSE_PROVIDER_ID
+    ),
+  }));
+  state.cueBrowserWaitingUuid = null;
+  state.harkBrowserWaitingUuid = null;
+  state.dotBrowserWaitingUuid = null;
+  state.dotOauthAuthorizeUrl = null;
+}
 let hoverPrewarmTimer: number | null = null;
 
 function clearHoverPrewarmTimer(): void {
@@ -3048,13 +3100,6 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
           </span>
           <span class="wx-rail-label">${tHtml("笔记本")}</span>
         </button>
-        <button id="rail-brain-btn" class="wx-rail-btn ${modal.kind === "brain" ? "active" : ""}" title="${tHtml("内置大脑 · 接入第三方模型与控制电脑")}" type="button">
-          <span class="wx-rail-icon">
-            ${ICON_BRAIN}
-            ${state.settings.computerUse?.enabled ? `<span class="brain-rail-dot" aria-hidden="true"></span>` : ""}
-          </span>
-          <span class="wx-rail-label">${tHtml("大脑")}</span>
-        </button>
       </nav>
       <div class="wx-rail-footer">
         <button id="sync-btn" class="wx-rail-util-btn" title="${escapeHtml(syncInd ? syncInd.tooltip : t("跨设备多端加密同步"))}" type="button">
@@ -3123,14 +3168,6 @@ function renderDesktopQuickMenu(state: ManagerSnapshot): string {
         )
         .join("")}
       <div class="wx-plus-divider"></div>
-      <button class="wx-plus-item" data-desktop-quick-action="custom-provider" type="button">
-        <span class="wx-plus-icon">${ICON_PLUS}</span>
-        <span>${tHtml("添加自定义 AI 站点")}</span>
-      </button>
-      <button class="wx-plus-item" data-desktop-quick-action="external" type="button">
-        <span class="wx-plus-icon">${ICON_CONTACTS}</span>
-        <span>${tHtml("管理 API / CLI 成员")}</span>
-      </button>
       <button class="wx-plus-item" data-desktop-quick-action="proxy-pool" type="button">
         <span class="wx-plus-icon">${ICON_POOL_RAIL}</span>
         <span>${tHtml("管理代理池")}</span>
@@ -3661,61 +3698,6 @@ function renderDesktopContactsTab(
     })
     .join("");
 
-  const extAgents = (state.externalAgents ?? []).filter(
-    (e) =>
-      !q ||
-      e.name.toLowerCase().includes(q) ||
-      (e.model || "").toLowerCase().includes(q) ||
-      (e.command || "").toLowerCase().includes(q)
-  );
-  const extCollapsed = !q && desktopCollapsedGroups.has("ext:all");
-  const extSectionHtml = `
-    <div class="wx-contact-section">
-      <div class="wx-group-head" data-toggle-desktop-group="ext:all">
-        <span class="wx-chevron">${extCollapsed ? ICON_CHEVRON_RIGHT : ICON_CHEVRON_DOWN}</span>
-        <span class="wx-group-icon-pill ext">AI</span>
-        <span class="wx-group-title">${tHtml("内置大脑 · API / CLI")}</span>
-        <span class="wx-group-count">${extAgents.length}</span>
-        <button class="wx-group-add-btn" data-desktop-quick-action="external" title="${tHtml("管理 API / CLI")}" type="button">${ICON_EDIT}</button>
-      </div>
-      ${
-        extCollapsed
-          ? ""
-          : `<div class="wx-contact-items">
-              ${
-                extAgents.length === 0
-                  ? `<div class="wx-contact-empty" data-desktop-quick-action="external">${tHtml("点击接入 OpenAI API 或本地 CLI")}</div>`
-                  : extAgents
-                      .map((e) => {
-                        const pid: ProviderId = e.kind === "openai_api" ? "api" : "cli";
-                        const active =
-                          viewMode === "provider" &&
-                          state.activeAccount?.providerId === pid &&
-                          state.activeAccount?.uuid === e.id;
-                        return `
-                          <div class="wx-contact-row ${active ? "active" : ""}" data-desktop-ext-id="${escapeHtml(e.id)}">
-                            <div class="wx-contact-avatar wx-ext-avatar">
-                              <span>${escapeHtml(Array.from(e.name.trim())[0] || "A")}</span>
-                              ${active ? `<span class="wx-online-pip"></span>` : ""}
-                            </div>
-                            <div class="wx-contact-meta">
-                              <div class="wx-contact-name-row">
-                                <span class="wx-contact-name">${escapeHtml(e.name)}</span>
-                                <span class="wx-brand-tag ext">${e.kind === "openai_api" ? "API" : "CLI"}</span>
-                                ${renderExternalAgentLocationBadges(state, e)}
-                              </div>
-                              <div class="wx-contact-sub">${escapeHtml(e.kind === "openai_api" ? e.model || e.baseUrl : [e.command, ...e.args].join(" "))}</div>
-                            </div>
-                          </div>
-                        `;
-                      })
-                      .join("")
-              }
-            </div>`
-      }
-    </div>
-  `;
-
   const matchedGroups = state.groupChats.filter(
     (g) => !q || g.name.toLowerCase().includes(q)
   );
@@ -3776,11 +3758,9 @@ function renderDesktopContactsTab(
       <button id="sort-quota-btn" class="wx-tool-chip" title="${tHtml("按剩余额度降序排列 {0}", escapeHtml(localizeProviderShortName(provider)))}" type="button">${ICON_SORT}<span>${tHtml("额度排序")}</span></button>
       <button id="sync-all-btn" class="wx-tool-chip" title="${tHtml("刷新全平台可用额度")}" type="button">${ICON_REFRESH}<span>${tHtml("刷额度")}</span></button>
       <button id="open-dashboard-btn" class="wx-tool-chip ${alertCount > 0 ? "has-alert" : ""}" title="${tHtml("额度与登录态总览看板")}" type="button"><span>${tHtml("总览")}</span>${alertCount > 0 ? `<span class="wx-tool-alert-dot">${alertCount > 99 ? "99+" : alertCount}</span>` : ""}</button>
-      <button class="wx-tool-chip" data-desktop-quick-action="custom-provider" title="${tHtml("添加自定义隔离网页站点")}" type="button">${ICON_PLUS}<span>${tHtml("自定义站点")}</span></button>
     </div>
     <div class="wx-contacts-scroll-body">
       ${sectionsHtml}
-      ${extSectionHtml}
       ${groupsSectionHtml}
     </div>
   `;
@@ -6913,7 +6893,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <input id="modal-group-name-input" class="modal-input" maxlength="32" placeholder="${tHtml("群聊名称（如：产品头脑风暴）")}" aria-label="${tHtml("群聊名称")}" value="${escapeHtml(gModal.nameDraft)}" ${saving ? "disabled" : ""} />
           <div class="group-picker-head-row">
             <div class="modal-desc">${tHtml("选择参与群聊的网页账号或 API / CLI 成员")}</div>
-            <button id="open-external-agents-from-group-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${tHtml("+ 管理 API/CLI")}</button>
           </div>
           <div class="group-member-picker">
             ${pickerContent || `<div class="group-picker-empty">${tHtml("当前没有可用成员，可登录网页或点击右上角添加 API / CLI")}</div>`}
@@ -8701,7 +8680,6 @@ function renderMobileQuickMenu(state: ManagerSnapshot): string {
             `<button class="mobile-quick-item" data-quick-add-provider="${escapeHtml(p.id)}" type="button">${renderProviderLogo(p, "mobile-quick-logo")}<span>${tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(p)))}</span></button>`
         )
         .join("")}
-      <button class="mobile-quick-item" data-quick-action="external" type="button">${ICON_USER_PLUS}<span>${tHtml("API / CLI 成员")}</span></button>
       <button class="mobile-quick-item" data-quick-action="sync" type="button">${ICON_SYNC}<span>${tHtml("多端加密同步")}</span></button>
     </div>
   `;
@@ -9137,57 +9115,6 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
     })
     .join("");
 
-  const extAgents = state.externalAgents ?? [];
-  const filteredExts = query
-    ? extAgents.filter(
-        (e) =>
-          e.name.toLowerCase().includes(query) ||
-          (e.model ?? "").toLowerCase().includes(query)
-      )
-    : extAgents;
-  const extCollapsed = !forceExpand && mobileCollapsedGroups.has("external");
-  const extSectionHtml =
-    query && filteredExts.length === 0
-      ? ""
-      : `
-        <div class="qq-section">
-          <div class="qq-section-head" data-toggle-qq-group="external">
-            <span class="qq-chevron ${extCollapsed ? "collapsed" : ""}">▾</span>
-            <span class="qq-section-icon">${ICON_USER_PLUS}</span>
-            <span class="qq-section-title">${tHtml("API / CLI 成员")}</span>
-            <span class="qq-section-count">${filteredExts.length}</span>
-            <button id="manage-external-agents-btn" class="qq-head-manage-btn" type="button">${tHtml("管理")}</button>
-          </div>
-          ${
-            extCollapsed
-              ? ""
-              : `<div class="qq-section-body">
-                  ${
-                    filteredExts.length === 0
-                      ? `<div class="qq-empty-hint">${tHtml("暂无外部成员，点击「管理」添加 OpenAI API")}</div>`
-                      : filteredExts
-                          .map(
-                            (ext) => `
-                            <div class="im-chat-row qq-ext-item" data-mobile-ext-chat-id="${escapeHtml(ext.id)}">
-                              <div class="avatar-wrap">${renderMemberAvatarNode(state, undefined, ext.name, "", ext.kind)}</div>
-                              <div class="im-chat-main">
-                                <div class="im-chat-top">
-                                  <span class="im-chat-name">${escapeHtml(ext.name)}</span>
-                                  <span class="group-count-pill">${ext.kind === "openai_api" ? "API" : "CLI"}</span>
-                                  ${renderExternalAgentLocationBadges(state, ext)}
-                                </div>
-                                <div class="im-chat-preview">${escapeHtml(ext.kind === "openai_api" ? `${ext.model} · ${ext.baseUrl}` : `${ext.command} ${ext.args.join(" ")}`.trim())}</div>
-                              </div>
-                            </div>
-                          `
-                          )
-                          .join("")
-                  }
-                </div>`
-          }
-        </div>
-      `;
-
   return `
     <div class="mobile-im-header wx-mob-header">
       <div class="mobile-im-title">${tHtml("联系人")}</div>
@@ -9206,7 +9133,6 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
       <div class="qq-group-list">
         ${groupsHtml}
         ${providerSectionsHtml}
-        ${extSectionHtml}
       </div>
     </div>
   `;
@@ -9216,7 +9142,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
   const hasUpdate = Boolean(updateState.result?.hasUpdate);
   const supportsPool = supportsAccountProxy(state.platform);
   const poolCount = (state.proxyPools ?? []).length;
-  const extCount = (state.externalAgents ?? []).length;
 
   return `
     <div class="mobile-im-header wx-mob-header">
@@ -9228,7 +9153,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
           ${renderAppLogoSvg("me-profile-logo")}
           <div class="me-profile-meta">
             <div class="me-profile-name">${tHtml("叠号")}</div>
-            <div class="me-profile-sub">${tHtml("{0} 个账号 · {1} 个群聊 · {2} 个 API/CLI", state.accounts.length, state.groupChats.length, extCount)}</div>
           </div>
         </div>
 
@@ -9241,15 +9165,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <span class="me-cell-sub">${tHtml("剩余额度、Cookie 有效期总览与一键切换")}</span>
             </span>
             ${collectDashboardAlertItems(state).length > 0 ? `<span class="me-update-badge">${tHtml("{0} 提醒", collectDashboardAlertItems(state).length)}</span>` : ""}
-            <span class="me-cell-arrow">›</span>
-          </button>
-          <button id="open-custom-provider-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_PLUS}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("自定义隔离网页站点")}</span>
-              <span class="me-cell-sub">${tHtml("添加 ChatGPT / Claude / Gemini 或任意 AI 网站")}</span>
-            </span>
-            <span class="me-cell-val">${(state.customProviders ?? []).length}</span>
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="open-notes-mobile-btn" class="me-cell" type="button">
@@ -9287,28 +9202,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
                 ? `<span class="self-hosted-badge ${syncInd.badgeClass}">${escapeHtml(syncInd.badgeText)}</span>`
                 : "";
             })()}
-            <span class="me-cell-arrow">›</span>
-          </button>
-          <button id="open-brain-mobile-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_BRAIN}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("本机内置大脑")}</span>
-              <span class="me-cell-sub">${(() => {
-                const lb = getConfiguredLocalBrainAgent(state);
-                return lb
-                  ? escapeHtml(`${lb.name} · ${lb.model || t("已配置")}`)
-                  : tHtml("仅当前手机生效，不覆盖电脑端大脑");
-              })()}</span>
-            </span>
-            <span class="me-cell-arrow">›</span>
-          </button>
-          <button id="manage-external-agents-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_USER_PLUS}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("API / CLI 外部成员")}</span>
-              <span class="me-cell-sub">${tHtml("OpenAI 兼容接口成员管理")}</span>
-            </span>
-            <span class="me-cell-val">${extCount}</span>
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="create-group-btn" class="me-cell" type="button">
@@ -10579,7 +10472,9 @@ async function openEditGroupModal(group: GroupChatRecord): Promise<void> {
     kind: "group",
     group,
     nameDraft: group.name,
-    selectedMembers: group.members.map((m) => ({ providerId: m.providerId, uuid: m.uuid })),
+    selectedMembers: group.members
+      .filter((m) => m.providerId === MUSE_PROVIDER_ID)
+      .map((m) => ({ providerId: m.providerId, uuid: m.uuid })),
   });
 }
 
@@ -11946,6 +11841,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
 function render(): void {
   const root = document.querySelector<HTMLElement>("#app");
   if (!root || !snapshot) return;
+  sanitizeSnapshotForMuseOnly(snapshot);
   const sameModal = modal.kind !== "none" && modal.kind === lastRenderedModalKind;
   saveScrollPosition(sameModal);
 
@@ -12618,10 +12514,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   };
 
-  const openAddModalForProvider = async (targetPid: ProviderId) => {
+  const openAddModalForProvider = async (_targetPid: ProviderId) => {
     await setModal({
       kind: "add",
-      providerId: targetPid,
+      providerId: MUSE_PROVIDER_ID,
       draft: "",
       proxyDraft: "",
       proxyViaRelayDraft: false,
@@ -19470,7 +19366,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         const proxyViaRelay = supportsProxy && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : undefined;
         saved = currentModal.kind === "add"
           ? await callCommand("add_account", {
-            providerId: currentModal.providerId,
+            providerId: MUSE_PROVIDER_ID,
             alias,
             proxyUrl: proxyUrl ?? "",
             timezone,
@@ -20412,6 +20308,7 @@ async function bootstrap(): Promise<void> {
   await listen<ManagerSnapshot>("manager-state-changed", (event) => {
     const prevSnapshot = snapshot;
     const nextSnapshot = event.payload;
+    sanitizeSnapshotForMuseOnly(nextSnapshot);
     if (imeComposing) {
       const ae = document.activeElement;
       if (!ae || (ae.tagName !== "INPUT" && ae.tagName !== "TEXTAREA")) {
@@ -20518,6 +20415,7 @@ async function bootstrap(): Promise<void> {
     }
     if (target.kind === "direct" && target.providerId && target.accountUuid) {
       const pid = target.providerId as ProviderId;
+      if (pid !== MUSE_PROVIDER_ID) return;
       clearUnreadForTarget(unreadKeyForAccount(pid, target.accountUuid));
       viewMode = "provider";
       directTopicsOpen = false;

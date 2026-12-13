@@ -5,10 +5,25 @@ export type AppLanguage = "zh-CN" | "en" | "id";
 
 const LANGUAGE_STORAGE_KEY = "maam_language";
 
-function currentTranslations(): Readonly<Record<string, string>> | null {
-  if (language === "en") return english;
-  if (language === "id") return indonesian;
-  return null;
+// Tabel locale adalah objek `as const` tanpa index signature; bungkus
+// sekali di sini agar pengindeksan dengan kunci string lolos typecheck.
+const indonesianTable: Readonly<Record<string, string>> = indonesian;
+const englishTable: Readonly<Record<string, string>> = english;
+
+// Rantai fallback (instruksi Kakak 2026-12-13): bahasa id yang kuncinya
+// belum diterjemahkan jatuh ke Inggris, TIDAK PERNAH ke Mandarin sumber.
+// Urutan tabel yang dicoba untuk bahasa aktif.
+function translationChain(): ReadonlyArray<Readonly<Record<string, string>>> {
+  if (language === "id") return [indonesianTable, englishTable];
+  if (language === "en") return [englishTable];
+  return [];
+}
+
+function lookupTranslation(source: string): string | undefined {
+  for (const table of translationChain()) {
+    if (Object.hasOwn(table, source)) return table[source];
+  }
+  return undefined;
 }
 
 function loadLanguage(): AppLanguage {
@@ -58,14 +73,13 @@ function interpolate(message: string, values: MessageValue[]): string {
 }
 
 export function t(source: string, ...values: MessageValue[]): string {
-  const table = currentTranslations();
-  const message = table && Object.hasOwn(table, source) ? table[source] : source;
+  const message = lookupTranslation(source) ?? source;
   return interpolate(message, values);
 }
 
 export function tHtml(source: string, ...values: MessageValue[]): string {
-  const table = currentTranslations();
-  const message = table && Object.hasOwn(table, source) ? escapeHtml(table[source]) : source;
+  const translated = lookupTranslation(source);
+  const message = translated !== undefined ? escapeHtml(translated) : source;
   return interpolate(message, values);
 }
 
@@ -503,8 +517,8 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
 
 // Subset Milestone 1 (Muse saja): label kuota, status sesi Muse,
 // pesan impor Cookie, status akun/chat, error umum akun/chat.
-// Entri provider lain (Hark/Cue/Xiaodou/Dot), sinkronisasi, desktop,
-// dan ekstensi sengaja belum diterjemahkan — fallback zh dulu.
+// Entri yang belum ada di tabel ini jatuh ke Inggris (bukan Mandarin)
+// lewat rantai fallback tBackend() — lihat atas berkas ini.
 const BACKEND_EXACT_ID: Readonly<Record<string, string>> = {
   "每日上限": "Batas harian",
   "每月上限": "Batas bulanan",
@@ -656,15 +670,14 @@ const BACKEND_PATTERN_RULES_ID: ReadonlyArray<readonly [RegExp, (...args: string
 ];
 
 export function tBackend(source: string): string {
-  const table = currentTranslations();
-  if (!table || !source || !CJK_RE.test(source)) {
+  if (language === "zh-CN" || !source || !CJK_RE.test(source)) {
     return source;
   }
   const trimmed = source.trim();
-  if (Object.hasOwn(table, trimmed)) {
-    return table[trimmed];
-  }
   if (language === "id") {
+    if (Object.hasOwn(indonesianTable, trimmed)) {
+      return indonesianTable[trimmed];
+    }
     if (Object.hasOwn(BACKEND_EXACT_ID, trimmed)) {
       return BACKEND_EXACT_ID[trimmed];
     }
@@ -674,8 +687,10 @@ export function tBackend(source: string): string {
         return formatter(...match);
       }
     }
-    // Belum diterjemahkan (provider lain/sinkronisasi/desktop): zh dulu.
-    return source;
+    // Belum diterjemahkan ke Indonesia: jatuh ke Inggris, bukan Mandarin.
+  }
+  if (Object.hasOwn(englishTable, trimmed)) {
+    return englishTable[trimmed];
   }
   if (Object.hasOwn(BACKEND_EXACT_EN, trimmed)) {
     return BACKEND_EXACT_EN[trimmed];

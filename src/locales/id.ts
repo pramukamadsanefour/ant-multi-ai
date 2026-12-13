@@ -2,7 +2,8 @@
 // S04 chat langsung, S06 pengaturan (bahasa + tema + umum), S08 tambah akun (login WebView + impor Cookie),
 // S09 pengaturan akun, navigasi bawah, dan UI umum (tombol, dialog, toast, pencarian, status kosong).
 // Kunci = string zh persis seperti di en.ts; JANGAN ubah kunci satu karakter pun.
-// String yang belum ada di tabel ini tampil zh dulu (bukan crash) — lihat i18n.ts.
+// String yang belum ada di tabel ini jatuh ke Inggris (bukan Mandarin)
+// lewat rantai fallback di i18n.ts.
 // Kunci campuran yang menyebut provider lain nilainya ditulis Muse-saja (keputusan scope 2026-12-11).
 export const indonesian = {
   // umum/nav

@@ -41,6 +41,26 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Configure Maven Central mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/maven-mirror.gradle <<'EOF'
+          // Maven Central (repo.maven.apache.org) membatasi unduhan dari
+          // runner GitHub Actions dengan HTTP 429. Mirror Google dipakai
+          // lebih dulu agar resolusi dependensi tidak kena batas itu.
+          beforeSettings { settings ->
+              settings.pluginManagement {
+                  repositories {
+                      maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
+                  }
+              }
+              settings.dependencyResolutionManagement {
+                  repositories {
+                      maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
+                  }
+              }
+          }
+          EOF
       - uses: actions/setup-go@v6
         with:
           go-version: '1.25.x'

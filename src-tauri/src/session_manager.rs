@@ -5464,6 +5464,13 @@ struct InnerState {
   dot_oauth_authorize_url: Option<String>,
   xiaodou_pending_clear: HashSet<AccountKey>,
   xiaodou_sms_pre_cookies: HashMap<String, Vec<platform::ImportedCookieSpec>>,
+  // Fallback profil tunggal (Android tanpa MULTI_PROFILE): uuid akun yang
+  // cookie-nya sedang menempati profile default WebView, snapshot cookie
+  // per akun, dan cache hasil cek kapabilitas (None = belum dicek).
+  single_profile_active_uuid: Option<String>,
+  single_profile_snapshots: HashMap<String, Vec<platform::ImportedCookieSpec>>,
+  #[cfg_attr(not(mobile), allow(dead_code))]
+  single_profile_mode: Option<bool>,
   notice: Option<String>,
   modal_active: bool,
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -5989,12 +5996,18 @@ pub struct SessionManager {
   #[cfg(desktop)]
   im_channels: Arc<crate::im_channel::ImChannelRuntime>,
   self_hosted_rt: Arc<crate::self_hosted_sync::SelfHostedRealtimeRuntime>,
+  // Menserialkan tukar-cookie profil tunggal (ekspor/clear/impor) agar tidak
+  // balapan dengan ekspor identity/import/copy pada profile default yang sama.
+  #[cfg_attr(not(mobile), allow(dead_code))]
+  single_profile_lock: tokio::sync::Mutex<()>,
   inner: Mutex<InnerState>,
 }
 
 impl SessionManager {
   pub fn new(app_data_dir: PathBuf) -> Self {
     let store_path = app_data_dir.join("accounts.json");
+    let (single_profile_active_uuid, single_profile_snapshots) =
+      Self::load_single_profile_store(&app_data_dir);
     let mut loaded = load_or_migrate_store(&store_path);
     let mut startup_store_dirty = false;
     let prev_device_id = loaded.store.settings.webdav.sync_device_id.clone();
@@ -6089,6 +6102,7 @@ impl SessionManager {
       #[cfg(desktop)]
       im_channels,
       self_hosted_rt,
+      single_profile_lock: tokio::sync::Mutex::new(()),
       inner: Mutex::new(InnerState {
         store_path,
         app_data_dir,
@@ -6123,6 +6137,9 @@ impl SessionManager {
         dot_oauth_authorize_url: None,
         xiaodou_pending_clear: HashSet::new(),
         xiaodou_sms_pre_cookies: HashMap::new(),
+        single_profile_active_uuid,
+        single_profile_snapshots,
+        single_profile_mode: None,
         notice: loaded.startup_notice,
         modal_active: false,
         desktop_drawer_open: false,
@@ -9420,6 +9437,336 @@ impl SessionManager {
     Ok(out)
   }
 
+  // ---- Fallback profil tunggal (Android tanpa MULTI_PROFILE) ----
+  // Satu profile default WebView dipakai bergantian: cookie akun yang tidak
+  // aktif disimpan sebagai snapshot JSON di direktori data aplikasi (sejajar
+  // accounts.json), dan ditukar (ekspor -> clear -> impor) saat pindah akun.
+
+  fn single_profile_store_path(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join("single-profile-cookies.json")
+  }
+
+  fn load_single_profile_store(
+    app_data_dir: &Path,
+  ) -> (Option<String>, HashMap<String, Vec<platform::ImportedCookieSpec>>) {
+    let path = Self::single_profile_store_path(app_data_dir);
+    let Ok(bytes) = std::fs::read(&path) else {
+      return (None, HashMap::new());
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+      return (None, HashMap::new());
+    };
+    let active_uuid = value
+      .get("activeUuid")
+      .and_then(|v| v.as_str())
+      .and_then(normalize_uuid);
+    let snapshots = value
+      .get("snapshots")
+      .and_then(|v| {
+        serde_json::from_value::<HashMap<String, Vec<platform::ImportedCookieSpec>>>(v.clone()).ok()
+      })
+      .unwrap_or_default();
+    (active_uuid, snapshots)
+  }
+
+  fn persist_single_profile_locked(locked: &InnerState) {
+    let path = Self::single_profile_store_path(&locked.app_data_dir);
+    let payload = serde_json::json!({
+      "activeUuid": locked.single_profile_active_uuid,
+      "snapshots": locked.single_profile_snapshots,
+    });
+    let Ok(bytes) = serde_json::to_vec(&payload) else {
+      return;
+    };
+    if let Some(parent) = path.parent() {
+      let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp_path = path.with_file_name(format!(
+      ".single-profile-cookies.json.tmp.{}",
+      Uuid::new_v4().simple()
+    ));
+    if std::fs::write(&tmp_path, &bytes).is_ok() && std::fs::rename(&tmp_path, &path).is_err() {
+      let _ = std::fs::remove_file(&tmp_path);
+    }
+  }
+
+  // Simpan snapshot; hasil ekspor dinaikkan maxAgeSecs-nya ke minimal 30 hari
+  // (ekspor mengarang 7 hari) agar sesi tidak mati karenanya — validitas sesi
+  // server tetap penentu lewat auth check.
+  #[cfg_attr(not(mobile), allow(dead_code))]
+  fn store_single_profile_snapshot_locked(
+    locked: &mut InnerState,
+    uuid: &str,
+    mut specs: Vec<platform::ImportedCookieSpec>,
+    bump_max_age: bool,
+  ) {
+    if bump_max_age {
+      for spec in &mut specs {
+        spec.max_age_secs = Some(spec.max_age_secs.unwrap_or(0).max(30 * 86_400));
+      }
+    }
+    locked
+      .single_profile_snapshots
+      .insert(uuid.to_string(), specs);
+  }
+
+  fn forget_single_profile_account_locked(locked: &mut InnerState, uuid: &str) {
+    let removed = locked.single_profile_snapshots.remove(uuid).is_some();
+    let cleared_active = locked.single_profile_active_uuid.as_deref() == Some(uuid);
+    if cleared_active {
+      locked.single_profile_active_uuid = None;
+    }
+    if removed || cleared_active {
+      Self::persist_single_profile_locked(locked);
+    }
+  }
+
+  #[cfg(mobile)]
+  async fn is_single_profile_mode(&self, app: &AppHandle) -> bool {
+    {
+      let locked = self.inner.lock().await;
+      if let Some(mode) = locked.single_profile_mode {
+        return mode;
+      }
+    }
+    // Hanya Android yang masuk mode ini; iOS tetap jalur toast lama.
+    if !cfg!(target_os = "android") {
+      let mut locked = self.inner.lock().await;
+      locked.single_profile_mode = Some(false);
+      return false;
+    }
+    // Kegagalan cek kapabilitas tidak di-cache agar bisa dicoba lagi.
+    let Ok(caps) = crate::platform::mobile::check_capabilities(app).await else {
+      return false;
+    };
+    let mode = !caps.multi_profile_supported;
+    let mut locked = self.inner.lock().await;
+    locked.single_profile_mode = Some(mode);
+    mode
+  }
+
+  #[cfg(mobile)]
+  async fn note_mobile_capabilities(&self, multi_profile_supported: bool) -> bool {
+    let single_profile = cfg!(target_os = "android") && !multi_profile_supported;
+    let mut locked = self.inner.lock().await;
+    locked.single_profile_mode = Some(single_profile);
+    single_profile
+  }
+
+  #[cfg(mobile)]
+  async fn export_live_mobile_cookie_specs(
+    app: &AppHandle,
+    uuid: &str,
+    spec: &ProviderSpec,
+  ) -> Result<Vec<platform::ImportedCookieSpec>, String> {
+    let urls = Self::collect_provider_cookie_urls(spec)
+      .into_iter()
+      .map(|u| u.to_string())
+      .collect::<Vec<_>>();
+    let mobile_specs =
+      platform::mobile::export_profile_cookies(app, uuid, spec.cookie_hosts(), urls).await?;
+    Ok(
+      mobile_specs
+        .into_iter()
+        .map(|c| platform::ImportedCookieSpec {
+          name: c.name,
+          value: c.value,
+          domain: c.domain,
+          path: c.path,
+          secure: c.secure,
+          http_only: c.http_only,
+          same_site: c.same_site,
+          max_age_secs: c.max_age_secs,
+        })
+        .collect(),
+    )
+  }
+
+  // Ekspor cookie untuk copy/protokol/sinkronisasi. Di mode profil tunggal,
+  // akun aktif diekspor live dari profile default (sekaligus menyegarkan
+  // snapshot-nya bila berubah); akun tidak aktif dikembalikan dari snapshot
+  // tersimpan (kosong bila belum ada).
+  #[cfg(mobile)]
+  async fn export_mobile_cookie_specs(
+    &self,
+    app: &AppHandle,
+    key: &AccountKey,
+    spec: &ProviderSpec,
+  ) -> Result<Vec<platform::ImportedCookieSpec>, String> {
+    let _guard = self.single_profile_lock.lock().await;
+    if self.is_single_profile_mode(app).await {
+      let (active_uuid, snapshot) = {
+        let locked = self.inner.lock().await;
+        (
+          locked.single_profile_active_uuid.clone(),
+          locked.single_profile_snapshots.get(&key.uuid).cloned(),
+        )
+      };
+      if active_uuid.as_deref() != Some(key.uuid.as_str()) {
+        return Ok(snapshot.unwrap_or_default());
+      }
+      let specs = Self::export_live_mobile_cookie_specs(app, &key.uuid, spec).await?;
+      if !specs.is_empty() {
+        let mut locked = self.inner.lock().await;
+        let mut bumped = specs.clone();
+        for spec in &mut bumped {
+          spec.max_age_secs = Some(spec.max_age_secs.unwrap_or(0).max(30 * 86_400));
+        }
+        if locked.single_profile_snapshots.get(&key.uuid) != Some(&bumped) {
+          locked
+            .single_profile_snapshots
+            .insert(key.uuid.clone(), bumped);
+          Self::persist_single_profile_locked(&locked);
+        }
+      }
+      return Ok(specs);
+    }
+    Self::export_live_mobile_cookie_specs(app, &key.uuid, spec).await
+  }
+
+  // Ekspor live profile default lalu simpan sebagai snapshot akun ini.
+  // Pemanggil wajib memegang single_profile_lock. Ekspor kosong tidak
+  // menghapus snapshot lama (bisa transien); snapshot hanya hilang lewat
+  // hapus akun / bersihkan data.
+  #[cfg(mobile)]
+  async fn export_and_save_single_profile_snapshot(
+    &self,
+    app: &AppHandle,
+    key: &AccountKey,
+  ) -> Result<(), String> {
+    let Some(spec) = resolve_provider(&key.provider_id) else {
+      return Ok(());
+    };
+    let specs = Self::export_live_mobile_cookie_specs(app, &key.uuid, &spec).await?;
+    if !specs.is_empty() {
+      let mut locked = self.inner.lock().await;
+      Self::store_single_profile_snapshot_locked(&mut locked, &key.uuid, specs, true);
+      Self::persist_single_profile_locked(&locked);
+    }
+    Ok(())
+  }
+
+  // Simpan cookie setelah login terdeteksi untuk akun aktif mode tunggal.
+  #[cfg(mobile)]
+  async fn save_single_profile_snapshot_if_active(&self, app: &AppHandle, key: &AccountKey) {
+    if !self.is_single_profile_mode(app).await {
+      return;
+    }
+    let _guard = self.single_profile_lock.lock().await;
+    let is_active = {
+      let locked = self.inner.lock().await;
+      locked.single_profile_active_uuid.as_deref() == Some(key.uuid.as_str())
+    };
+    if is_active {
+      let _ = self.export_and_save_single_profile_snapshot(app, key).await;
+    }
+  }
+
+  // Siapkan profile default untuk akun target di mode profil tunggal:
+  // ekspor-simpan cookie akun lain yang sedang aktif, bersihkan profile
+  // default, lalu impor snapshot akun target bila ada.
+  #[cfg(mobile)]
+  async fn prepare_single_profile_session(
+    &self,
+    app: &AppHandle,
+    account: &AccountRecord,
+    spec: &ProviderSpec,
+  ) -> Result<(), String> {
+    let _guard = self.single_profile_lock.lock().await;
+    let target_key = AccountKey {
+      provider_id: account.provider_id.clone(),
+      uuid: account.uuid.clone(),
+    };
+    let (active_uuid, target_snapshot, profile_dir) = {
+      let locked = self.inner.lock().await;
+      (
+        locked.single_profile_active_uuid.clone(),
+        locked
+          .single_profile_snapshots
+          .get(&account.uuid)
+          .cloned()
+          .unwrap_or_default(),
+        locked.app_data_dir.join("profiles").join(&account.uuid),
+      )
+    };
+    let entry_url =
+      Url::parse(&spec.info.entry_url).map_err(|_| "服务入口地址无效".to_string())?;
+    let proxy_raw = account.proxy_url.clone().unwrap_or_default();
+
+    if active_uuid.as_deref() == Some(account.uuid.as_str()) {
+      // Akun yang sama: profile default sudah berisi cookie-nya. Segarkan
+      // snapshot dari live; bila live kosong (mis. profile dibersihkan
+      // sistem / impor sebelumnya gagal) pulihkan dari snapshot.
+      // Ekspor gagal di sini tidak boleh memblokir membuka akun yang sama:
+      // cookie live-nya masih utuh di profile default.
+      let live = match Self::export_live_mobile_cookie_specs(app, &account.uuid, spec).await {
+        Ok(live) => live,
+        Err(_) => return Ok(()),
+      };
+      if !live.is_empty() {
+        let mut locked = self.inner.lock().await;
+        Self::store_single_profile_snapshot_locked(&mut locked, &account.uuid, live, true);
+        Self::persist_single_profile_locked(&locked);
+        return Ok(());
+      }
+      crate::platform::mobile::clear_default_profile_data(app).await?;
+      if !target_snapshot.is_empty() {
+        self
+          .write_imported_cookies_to_store_inner(
+            app,
+            &target_key,
+            &entry_url,
+            &proxy_raw,
+            &profile_dir,
+            &target_snapshot,
+          )
+          .await?;
+      }
+      return Ok(());
+    }
+
+    if let Some(prev_uuid) = active_uuid {
+      let prev_key = {
+        let locked = self.inner.lock().await;
+        locked
+          .store
+          .accounts
+          .iter()
+          .find(|a| a.uuid == prev_uuid)
+          .map(|a| AccountKey {
+            provider_id: a.provider_id.clone(),
+            uuid: a.uuid.clone(),
+          })
+      };
+      if let Some(prev_key) = prev_key {
+        // Gagal ekspor = batalkan pindah akun, jangan clear cookie akun lama.
+        self
+          .export_and_save_single_profile_snapshot(app, &prev_key)
+          .await?;
+      }
+    }
+
+    crate::platform::mobile::clear_default_profile_data(app).await?;
+    {
+      let mut locked = self.inner.lock().await;
+      locked.single_profile_active_uuid = Some(account.uuid.clone());
+      Self::persist_single_profile_locked(&locked);
+    }
+    if !target_snapshot.is_empty() {
+      self
+        .write_imported_cookies_to_store_inner(
+          app,
+          &target_key,
+          &entry_url,
+          &proxy_raw,
+          &profile_dir,
+          &target_snapshot,
+        )
+        .await?;
+    }
+    Ok(())
+  }
+
   pub async fn copy_account_cookie(
     &self,
     app: &AppHandle,
@@ -9486,33 +9833,12 @@ impl SessionManager {
     #[cfg(mobile)]
     {
       drop(locked);
-      let urls = Self::collect_provider_cookie_urls(&spec)
-        .into_iter()
-        .map(|u| u.to_string())
-        .collect::<Vec<_>>();
-      let mobile_specs = platform::mobile::export_profile_cookies(
-        app,
-        &key.uuid,
-        spec.cookie_hosts(),
-        urls,
-      )
-      .await?;
-      if mobile_specs.is_empty() {
+      // Mode profil tunggal: akun aktif ekspor live, akun tidak aktif dari
+      // snapshot tersimpan (kosong -> error yang sama seperti sebelumnya).
+      let specs = self.export_mobile_cookie_specs(app, &key, &spec).await?;
+      if specs.is_empty() {
         return Err("该账号暂无可复制的 Cookie，请先登录".to_string());
       }
-      let specs: Vec<platform::ImportedCookieSpec> = mobile_specs
-        .into_iter()
-        .map(|c| platform::ImportedCookieSpec {
-          name: c.name,
-          value: c.value,
-          domain: c.domain,
-          path: c.path,
-          secure: c.secure,
-          http_only: c.http_only,
-          same_site: c.same_site,
-          max_age_secs: c.max_age_secs,
-        })
-        .collect();
       let json = platform::format_exported_cookies_json(&specs, (now_ms() / 1000) as i64);
       platform::mobile::copy_profile_cookie(app, &key.uuid, url.as_str(), Some(json)).await
     }
@@ -9722,6 +10048,24 @@ impl SessionManager {
     profile_dir: &Path,
     specs: &[platform::ImportedCookieSpec],
   ) -> Result<Option<platform::CookieExpirySummary>, String> {
+    // Serialkan penulisan cookie mobile dengan tukar-cookie profil tunggal.
+    // prepare_single_profile_session memegang lock ini dan memanggil _inner.
+    #[cfg(mobile)]
+    let _single_guard = self.single_profile_lock.lock().await;
+    self
+      .write_imported_cookies_to_store_inner(app, key, url, proxy_raw, profile_dir, specs)
+      .await
+  }
+
+  async fn write_imported_cookies_to_store_inner(
+    &self,
+    app: &AppHandle,
+    key: &AccountKey,
+    url: &Url,
+    proxy_raw: &str,
+    profile_dir: &Path,
+    specs: &[platform::ImportedCookieSpec],
+  ) -> Result<Option<platform::CookieExpirySummary>, String> {
     #[cfg(target_os = "macos")]
     {
       let _ = (url, proxy_raw, profile_dir);
@@ -9813,7 +10157,42 @@ impl SessionManager {
 
     #[cfg(mobile)]
     {
-      let _ = (self, proxy_raw, profile_dir);
+      let _ = (proxy_raw, profile_dir);
+      if self.is_single_profile_mode(app).await {
+        // Jangan tulis ke profile default yang sedang dipakai akun lain:
+        // simpan saja sebagai snapshot akun target. Bila target akun aktif
+        // (atau belum ada akun aktif) tulis live dan simpan snapshot-nya;
+        // akun target menjadi akun aktif profil tunggal.
+        let write_live = {
+          let mut locked = self.inner.lock().await;
+          match locked.single_profile_active_uuid.clone() {
+            Some(active) if active != key.uuid => {
+              Self::store_single_profile_snapshot_locked(
+                &mut locked,
+                &key.uuid,
+                specs.to_vec(),
+                false,
+              );
+              Self::persist_single_profile_locked(&locked);
+              false
+            }
+            _ => {
+              Self::store_single_profile_snapshot_locked(
+                &mut locked,
+                &key.uuid,
+                specs.to_vec(),
+                false,
+              );
+              locked.single_profile_active_uuid = Some(key.uuid.clone());
+              Self::persist_single_profile_locked(&locked);
+              true
+            }
+          }
+        };
+        if !write_live {
+          return Ok(None);
+        }
+      }
       let headers = specs
         .iter()
         .map(platform::imported_cookie_to_set_cookie_header)
@@ -10093,6 +10472,7 @@ impl SessionManager {
       }
       locked.account_page_errors.remove(&key);
       locked.cookie_identity_hints.remove(&key);
+      Self::forget_single_profile_account_locked(&mut locked, &uuid);
       if locked.cue_browser_waiting_uuid.as_deref() == Some(uuid.as_str()) {
         locked.cue_browser_waiting_uuid = None;
       }
@@ -10356,11 +10736,7 @@ impl SessionManager {
     {
       let _ = hosts;
       let spec = resolve_provider(&key.provider_id).ok_or_else(|| "未找到对应的服务配置".to_string())?;
-      let urls = Self::collect_provider_cookie_urls(&spec)
-        .into_iter()
-        .map(|u| u.to_string())
-        .collect::<Vec<_>>();
-      let specs = platform::mobile::export_profile_cookies(app, &key.uuid, spec.cookie_hosts(), urls).await?;
+      let specs = self.export_mobile_cookie_specs(app, key, &spec).await?;
       return Ok(
         specs
           .into_iter()
@@ -12526,8 +12902,16 @@ impl SessionManager {
     {
       let _ = (parsed_uuid, profile_dir);
       let caps = crate::platform::mobile::check_capabilities(app).await?;
+      let single_profile = self.note_mobile_capabilities(caps.multi_profile_supported).await;
+      #[cfg(target_os = "ios")]
       if !caps.multi_profile_supported {
         return Err("当前设备系统 WebView 不支持独立会话隔离".to_string());
+      }
+      if single_profile {
+        self
+          .prepare_single_profile_session(app, &account, &spec)
+          .await
+          .map_err(|err| format!("切换单资料会话失败: {err}"))?;
       }
       let resolved_mobile_proxy = proxy_url
         .as_ref()
@@ -12563,6 +12947,7 @@ impl SessionManager {
         switch_seq: expected_seq,
         view_instance_id,
         is_cold_start: false,
+        single_profile,
       };
       if let Err(err) = crate::platform::mobile::open_account_session(app, payload).await {
         let mut locked = self.inner.lock().await;
@@ -12593,6 +12978,9 @@ impl SessionManager {
           }
           if let Ok(hdr) = mgr.read_xiaodou_cookie_header_for_key(&app_bg, &key_bg).await {
             if crate::protocol_xiaodou::extract_xiaodou_session(&hdr).is_some() {
+              mgr
+                .save_single_profile_snapshot_if_active(&app_bg, &key_bg)
+                .await;
               let _ = crate::platform::mobile::close_active_session(&app_bg, expected_seq).await;
               tokio::time::sleep(std::time::Duration::from_millis(150)).await;
               let _ = mgr.refresh_lightweight_account_status(&app_bg, key_bg.clone(), true).await;
@@ -13153,11 +13541,9 @@ impl SessionManager {
     }
     #[cfg(mobile)]
     {
-      let urls = Self::collect_provider_cookie_urls(&spec)
-        .into_iter()
-        .map(|u| u.to_string())
-        .collect::<Vec<_>>();
-      let specs = platform::mobile::export_profile_cookies(app, &key.uuid, spec.cookie_hosts(), urls).await?;
+      // Mode profil tunggal: akun tidak aktif memakai snapshot tersimpan,
+      // akun aktif ekspor live dari profile default.
+      let specs = self.export_mobile_cookie_specs(app, key, &spec).await?;
       return Ok(
         specs
           .into_iter()
@@ -18301,6 +18687,7 @@ impl SessionManager {
       locked.store.accounts[idx].cookie_session_only = false;
       locked.account_page_errors.remove(&key);
       locked.cookie_identity_hints.remove(&key);
+      Self::forget_single_profile_account_locked(&mut locked, &uuid);
       if locked.cue_browser_waiting_uuid.as_deref() == Some(uuid.as_str()) {
         locked.cue_browser_waiting_uuid = None;
       }
@@ -18869,31 +19256,12 @@ impl SessionManager {
 
       #[cfg(mobile)]
       {
-        let urls = Self::collect_provider_cookie_urls(&spec)
-          .into_iter()
-          .map(|u| u.to_string())
-          .collect::<Vec<_>>();
-        if let Ok(list) = platform::mobile::export_profile_cookies(
-          app,
-          &acc.uuid,
-          spec.cookie_hosts(),
-          urls,
-        )
-        .await
-        {
-          cookie_specs = list
-            .into_iter()
-            .map(|c| platform::ImportedCookieSpec {
-              name: c.name,
-              value: c.value,
-              domain: c.domain,
-              path: c.path,
-              secure: c.secure,
-              http_only: c.http_only,
-              same_site: c.same_site,
-              max_age_secs: c.max_age_secs,
-            })
-            .collect();
+        let key = AccountKey {
+          provider_id: acc.provider_id.clone(),
+          uuid: acc.uuid.clone(),
+        };
+        if let Ok(list) = self.export_mobile_cookie_specs(app, &key, &spec).await {
+          cookie_specs = list;
         }
       }
 
@@ -24899,17 +25267,17 @@ impl SessionManager {
       }
     };
 
+    // Android tanpa MULTI_PROFILE masuk mode fallback profil tunggal;
+    // iOS tetap berhenti dengan toast lama.
+    let single_profile = self.note_mobile_capabilities(caps.multi_profile_supported).await;
+    #[cfg(target_os = "ios")]
     if !caps.multi_profile_supported {
       let mut locked = self.inner.lock().await;
-      #[cfg(target_os = "ios")]
-      let msg = "当前系统 WKWebView 不支持独立会话隔离（需 iOS 16+）";
-      #[cfg(not(target_os = "ios"))]
-      let msg = "当前设备系统 WebView 不支持 MULTI_PROFILE 多资料隔离，请先更新 Android System WebView 后重试";
-      locked.notice = Some(msg.to_string());
+      locked.notice = Some("当前系统 WKWebView 不支持独立会话隔离（需 iOS 16+）".to_string());
       return Ok(Self::snapshot_from_locked(&locked));
     }
 
-    if is_cold_start && !caps.profile_names.iter().any(|n| n == &account.uuid) {
+    if !single_profile && is_cold_start && !caps.profile_names.iter().any(|n| n == &account.uuid) {
       let mut locked = self.inner.lock().await;
       locked.notice = Some("上次已提交账号的系统 Profile 已丢失，已停留在管理页".to_string());
       return Ok(Self::snapshot_from_locked(&locked));
@@ -24919,6 +25287,23 @@ impl SessionManager {
       provider_id: account.provider_id.clone(),
       uuid: account.uuid.clone(),
     };
+
+    if single_profile {
+      if self.current_seq.load(Ordering::SeqCst) != expected_seq {
+        let locked = self.inner.lock().await;
+        return Ok(Self::snapshot_from_locked(&locked));
+      }
+      let Some(spec) = resolve_provider(&account.provider_id) else {
+        return Err("未找到对应的服务配置".to_string());
+      };
+      if let Err(err) = self.prepare_single_profile_session(app, &account, &spec).await {
+        let mut locked = self.inner.lock().await;
+        if self.current_seq.load(Ordering::SeqCst) == expected_seq {
+          locked.notice = Some(format!("切换单资料会话失败: {err}"));
+        }
+        return Ok(Self::snapshot_from_locked(&locked));
+      }
+    }
 
     let (spec, target_entry_url, resolved_mobile_proxy) = {
       let mut locked = self.inner.lock().await;
@@ -24967,6 +25352,7 @@ impl SessionManager {
       switch_seq: expected_seq,
       view_instance_id,
       is_cold_start,
+      single_profile,
     };
 
     if let Err(err) = crate::platform::mobile::open_account_session(app, payload).await {
@@ -25235,13 +25621,14 @@ impl SessionManager {
         let parsed_detail = quota_detail_json
           .as_deref()
           .and_then(|s| serde_json::from_str::<QuotaDetail>(s).ok());
+        let key = AccountKey {
+          provider_id: pid,
+          uuid: norm_uuid,
+        };
         self
           .apply_detected_metadata(
             app,
-            AccountKey {
-              provider_id: pid,
-              uuid: norm_uuid,
-            },
+            key.clone(),
             view_instance_id,
             if identity.is_empty() { None } else { Some(identity) },
             None,
@@ -25251,6 +25638,9 @@ impl SessionManager {
             parsed_detail,
           )
           .await;
+        // Mode profil tunggal: simpan cookie akun aktif setelah login
+        // terdeteksi agar tidak hilang saat pindah akun / aplikasi ditutup.
+        self.save_single_profile_snapshot_if_active(app, &key).await;
       }
       MobileSessionEvent::SessionFailed {
         switch_seq,

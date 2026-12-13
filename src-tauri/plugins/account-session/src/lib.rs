@@ -30,6 +30,7 @@ pub struct OpenMobileAccountPayload {
   pub switch_seq: u64,
   pub view_instance_id: u64,
   pub is_cold_start: bool,
+  pub single_profile: bool,
 }
 
 #[cfg(mobile)]
@@ -183,6 +184,20 @@ pub async fn check_capabilities(app: &AppHandle) -> Result<MobileCapabilitiesRes
     .0
     .run_mobile_plugin_async("checkCapabilities", serde_json::json!({}))
     .await
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(mobile)]
+pub async fn clear_default_profile_data(app: &AppHandle) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<serde_json::Value>(
+      "clearDefaultProfileData",
+      serde_json::json!({}),
+    )
+    .await
+    .map(|_| ())
     .map_err(|e| e.to_string())
 }
 

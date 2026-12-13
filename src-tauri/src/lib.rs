@@ -989,19 +989,17 @@ async fn set_app_language(
   if webview.label() != "manager" {
     return Err("Only the account manager can change the app language".to_string());
   }
-  let english = match language.as_str() {
-    "en" => true,
-    "zh-CN" => false,
-    _ => return Err("Unsupported app language".to_string()),
-  };
-  app.state::<Arc<SessionManager>>().set_ui_language(english);
+  if !matches!(language.as_str(), "en" | "id" | "zh-CN") {
+    return Err("Unsupported app language".to_string());
+  }
+  app.state::<Arc<SessionManager>>().set_ui_language(&language);
 
   #[cfg(desktop)]
   {
-    let (toggle, quit, tooltip) = if english {
-      ("Show / Hide Window", "Quit Ant Multi AI", "Ant Multi AI · AI Account Manager")
-    } else {
-      ("显示 / 隐藏窗口", "退出Ant Multi AI", "Ant Multi AI · AI 助手账号切换器")
+    let (toggle, quit, tooltip) = match language.as_str() {
+      "en" => ("Show / Hide Window", "Quit Ant Multi AI", "Ant Multi AI · AI Account Manager"),
+      "id" => ("Tampilkan / Sembunyikan Jendela", "Keluar dari Ant Multi AI", "Ant Multi AI · Pengelola Akun AI"),
+      _ => ("显示 / 隐藏窗口", "退出Ant Multi AI", "Ant Multi AI · AI 助手账号切换器"),
     };
     let items = app.state::<TrayItems>();
     items.toggle.set_text(toggle).map_err(|err| err.to_string())?;
@@ -1012,7 +1010,7 @@ async fn set_app_language(
   }
 
   #[cfg(mobile)]
-  platform::mobile::set_ui_language(&app, english).await?;
+  platform::mobile::set_ui_language(&app, &language).await?;
 
   Ok(())
 }

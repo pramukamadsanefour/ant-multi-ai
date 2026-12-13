@@ -29,7 +29,7 @@ use serde::Serialize;
 use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
@@ -5956,7 +5956,8 @@ pub struct SessionManager {
   ui_zoom_percent: AtomicU16,
   protocol_capture: AtomicBool,
   main_window_focused: AtomicBool,
-  ui_english: AtomicBool,
+  /// Bahasa UI: 0 = zh-CN, 1 = en, 2 = id (default aplikasi Indonesia).
+  ui_language: AtomicU8,
   notification_seq: std::sync::atomic::AtomicI32,
   notification_targets: std::sync::Mutex<HashMap<i32, NotificationClickTarget>>,
   alerted_account_states: std::sync::Mutex<HashSet<(AccountKey, String)>>,
@@ -6064,7 +6065,7 @@ impl SessionManager {
       ui_zoom_percent: AtomicU16::new(initial_ui_zoom),
       protocol_capture: AtomicBool::new(false),
       main_window_focused: AtomicBool::new(true),
-      ui_english: AtomicBool::new(false),
+      ui_language: AtomicU8::new(2),
       notification_seq: std::sync::atomic::AtomicI32::new(100),
       notification_targets: std::sync::Mutex::new(HashMap::new()),
       alerted_account_states: std::sync::Mutex::new(HashSet::new()),
@@ -6438,7 +6439,7 @@ impl SessionManager {
               .and_then(|v| v.as_str())
               .map(str::trim)
               .filter(|s| !s.is_empty())
-              .unwrap_or_else(|| mgr.notification_text("网页会话收到新回复", "New reply in the web session"))
+              .unwrap_or_else(|| mgr.notification_text("网页会话收到新回复", "New reply in the web session", "Balasan baru di sesi web"))
               .to_string();
             mgr
               .notify_ai_reply(
@@ -6469,23 +6470,39 @@ impl SessionManager {
     self.main_window_focused.store(focused, Ordering::SeqCst);
   }
 
-  pub fn set_ui_language(&self, english: bool) {
-    self.ui_english.store(english, Ordering::Relaxed);
+  pub fn set_ui_language(&self, language: &str) {
+    let code = match language {
+      "en" => 1,
+      "id" => 2,
+      _ => 0,
+    };
+    self.ui_language.store(code, Ordering::Relaxed);
   }
 
-  fn notification_text<'a>(&self, chinese: &'a str, english: &'a str) -> &'a str {
-    if self.ui_english.load(Ordering::Relaxed) { english } else { chinese }
+  fn notification_text<'a>(
+    &self,
+    chinese: &'a str,
+    english: &'a str,
+    indonesian: &'a str,
+  ) -> &'a str {
+    match self.ui_language.load(Ordering::Relaxed) {
+      1 => english,
+      2 => indonesian,
+      _ => chinese,
+    }
   }
 
-  fn format_notification_preview(content: &str, has_media: bool, english: bool) -> String {
+  fn format_notification_preview(content: &str, has_media: bool, language: u8) -> String {
     let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
     let trimmed = collapsed.trim();
     if trimmed.is_empty() {
-      return match (has_media, english) {
-        (true, true) => "[Image or attachment received]",
-        (false, true) => "New reply received",
-        (true, false) => "[收到图片/附件回复]",
-        (false, false) => "收到新回复",
+      return match (has_media, language) {
+        (true, 1) => "[Image or attachment received]",
+        (false, 1) => "New reply received",
+        (true, 2) => "[Gambar atau lampiran diterima]",
+        (false, 2) => "Balasan baru diterima",
+        (true, _) => "[收到图片/附件回复]",
+        (false, _) => "收到新回复",
       }.to_string();
     }
     let mut chars = trimmed.chars();
@@ -6678,6 +6695,7 @@ impl SessionManager {
           self.notification_text(
             "登录态已失效，请在看板中重新登录或切换其他可用账号",
             "Your session has expired. Sign in again or switch to another account.",
+            "Sesi Anda telah kedaluwarsa. Masuk lagi atau beralih ke akun lain.",
           ),
         )
         .await;
@@ -6697,6 +6715,7 @@ impl SessionManager {
           self.notification_text(
             "当前账号额度已耗尽，建议在看板中一键切换到其他可用账号",
             "This account has reached its usage limit. Switch to another account.",
+            "Akun ini telah mencapai batas penggunaannya. Beralih ke akun lain.",
           ),
         )
         .await;
@@ -6711,11 +6730,13 @@ impl SessionManager {
           self.notification_text(
             "Cookie 已过期，请及时刷新或重新登录",
             "Your cookies have expired. Refresh or sign in again.",
+            "Cookie Anda telah kedaluwarsa. Perbarui atau masuk lagi.",
           )
         } else {
           self.notification_text(
             "Cookie 将在 24 小时内过期，建议提前续签",
             "Your cookies expire within 24 hours.",
+            "Cookie Anda kedaluwarsa dalam 24 jam.",
           )
         };
         self
@@ -6744,16 +6765,18 @@ impl SessionManager {
       return Err(self.notification_text(
         "请至少开启「系统弹窗通知」或「提示音」中的一项",
         "Enable system notifications or a notification sound.",
+        "Aktifkan notifikasi sistem atau suara notifikasi.",
       ).to_string());
     }
-    let title = self.notification_text("Ant Multi AI · 通知测试", "Ant Multi AI · Test notification");
-    let body = self.notification_text("AI 回复通知已启用", "AI reply notifications are enabled.");
+    let title = self.notification_text("Ant Multi AI · 通知测试", "Ant Multi AI · Test notification", "Ant Multi AI · Notifikasi uji");
+    let body = self.notification_text("AI 回复通知已启用", "AI reply notifications are enabled.", "Notifikasi balasan AI aktif.");
     let permission_error = self.notification_text(
       "系统通知权限未授予，请在系统设置中允许「Ant Multi AI」发送通知",
       "Allow notifications for Ant Multi AI in your system settings.",
+      "Izinkan notifikasi untuk Ant Multi AI di pengaturan sistem Anda.",
     );
-    let send_error = self.notification_text("发送测试通知失败", "Failed to send test notification");
-    let task_error = self.notification_text("通知任务异常", "Notification task failed");
+    let send_error = self.notification_text("发送测试通知失败", "Failed to send test notification", "Gagal mengirim notifikasi uji");
+    let task_error = self.notification_text("通知任务异常", "Notification task failed", "Tugas notifikasi gagal");
     let payload = AiReplyNotificationPayload {
       kind: "test".to_string(),
       title: title.to_string(),
@@ -11744,7 +11767,7 @@ impl SessionManager {
                 .unwrap_or(0);
               if m.created_at_ms == 0 || m.created_at_ms + 5_000 >= prev_user_ts {
                 let preview = Self::format_notification_preview(
-                  &clean_text, !media.is_empty(), self.ui_english.load(Ordering::Relaxed),
+                  &clean_text, !media.is_empty(), self.ui_language.load(Ordering::Relaxed),
                 );
                 if !clean_text.is_empty() || !media.is_empty() {
                   notify_msg = Some((format!("Cue · {alias}"), preview));
@@ -11767,7 +11790,7 @@ impl SessionManager {
             && (!clean_text.is_empty() || !media.is_empty())
           {
             let preview = Self::format_notification_preview(
-              &clean_text, !media.is_empty(), self.ui_english.load(Ordering::Relaxed),
+              &clean_text, !media.is_empty(), self.ui_language.load(Ordering::Relaxed),
             );
             notify_msg = Some((format!("Cue · {alias}"), preview));
           }
@@ -14197,7 +14220,7 @@ impl SessionManager {
         && has_content
       {
         let preview = Self::format_notification_preview(
-          &msg.content, !msg.media.is_empty(), self.ui_english.load(Ordering::Relaxed),
+          &msg.content, !msg.media.is_empty(), self.ui_language.load(Ordering::Relaxed),
         );
         Some((format!("{provider_label} · {display_alias}"), preview))
       } else {
@@ -29545,9 +29568,10 @@ impl SessionManager {
             self.notification_text(
               "需要授权或输入确认信息以继续",
               "Approval or additional information is required.",
+              "Perlu persetujuan atau informasi tambahan untuk melanjutkan.",
             ).to_string()
           });
-        let status = self.notification_text("（待确认）", " (approval required)");
+        let status = self.notification_text("（待确认）", " (approval required)", " (perlu persetujuan)");
         Some((format!("{group_name} · {}{status}", m.sender_name), body))
       } else if prev_status != GroupReplyStatus::Done
         && status == GroupReplyStatus::Done
@@ -29555,7 +29579,7 @@ impl SessionManager {
         && has_content
       {
         let preview = Self::format_notification_preview(
-          &m.content, !m.media.is_empty(), self.ui_english.load(Ordering::Relaxed),
+          &m.content, !m.media.is_empty(), self.ui_language.load(Ordering::Relaxed),
         );
         Some((format!("{group_name} · {}", m.sender_name), preview))
       } else {
@@ -32007,7 +32031,7 @@ impl SessionManager {
                   let preview = Self::format_notification_preview(
                     &clean_text,
                     false,
-                    mgr.ui_english.load(Ordering::Relaxed),
+                    mgr.ui_language.load(Ordering::Relaxed),
                   );
                   notify_info = Some((format!("Dot · {alias}"), preview));
                 }
@@ -37984,15 +38008,15 @@ mod tests {
   #[test]
   fn format_notification_preview_truncates_and_handles_media() {
     assert_eq!(
-      SessionManager::format_notification_preview("  第一行\n\n第二行  ", false, false),
+      SessionManager::format_notification_preview("  第一行\n\n第二行  ", false, 0),
       "第一行 第二行"
     );
     assert_eq!(
-      SessionManager::format_notification_preview("   ", true, false),
+      SessionManager::format_notification_preview("   ", true, 0),
       "[收到图片/附件回复]"
     );
     let long = "啊".repeat(90);
-    let out = SessionManager::format_notification_preview(&long, false, false);
+    let out = SessionManager::format_notification_preview(&long, false, 0);
     assert_eq!(out.chars().count(), 81);
     assert!(out.ends_with('…'));
   }

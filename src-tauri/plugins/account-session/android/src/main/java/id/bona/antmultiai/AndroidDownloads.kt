@@ -29,7 +29,7 @@ internal object AndroidDownloads {
     fun save(context: Context, filename: String, mimeType: String, writer: (OutputStream) -> Unit): Saved {
         require(filename.isNotBlank() && filename != "." && filename != ".." &&
             filename.none { it == '/' || it == '\\' || it.isISOControl() }) {
-            AccountSessionLanguage.text("无效的文件名", "Invalid filename")
+            AccountSessionLanguage.text("无效的文件名", "Invalid filename", "Nama berkas tidak valid")
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
@@ -41,15 +41,15 @@ internal object AndroidDownloads {
             }
             val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             val uri = resolver.insert(collection, values)
-                ?: error(AccountSessionLanguage.text("无法创建下载文件", "Unable to create download file"))
+                ?: error(AccountSessionLanguage.text("无法创建下载文件", "Unable to create download file", "Tidak dapat membuat berkas unduhan"))
             try {
                 resolver.openOutputStream(uri, "w")?.use(writer)
-                    ?: error(AccountSessionLanguage.text("无法写入下载文件", "Unable to write download file"))
+                    ?: error(AccountSessionLanguage.text("无法写入下载文件", "Unable to write download file", "Tidak dapat menulis berkas unduhan"))
                 val published = resolver.update(uri, ContentValues().apply {
                     put(MediaStore.Downloads.IS_PENDING, 0)
                 }, null, null)
                 check(published > 0) {
-                    AccountSessionLanguage.text("无法发布下载文件", "Unable to publish download file")
+                    AccountSessionLanguage.text("无法发布下载文件", "Unable to publish download file", "Tidak dapat menerbitkan berkas unduhan")
                 }
                 val actualName = runCatching {
                     resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
@@ -71,7 +71,7 @@ internal object AndroidDownloads {
             context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: File(context.filesDir, "Download")
         }
         check(directory.isDirectory || directory.mkdirs() || directory.isDirectory) {
-            AccountSessionLanguage.text("无法创建下载目录", "Unable to create download folder")
+            AccountSessionLanguage.text("无法创建下载目录", "Unable to create download folder", "Tidak dapat membuat folder unduhan")
         }
         val dot = filename.lastIndexOf('.')
         val stem = if (dot > 0) filename.substring(0, dot) else filename

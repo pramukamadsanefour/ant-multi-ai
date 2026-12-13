@@ -550,6 +550,15 @@ const BACKEND_EXACT_ID: Readonly<Record<string, string>> = {
   "Google OAuth 按政策禁止内嵌 WebView，请使用邮箱、手机号登录，或点击账号设置使用「导入 Cookie」载入系统浏览器登录态": "Google OAuth melarang WebView tertanam. Masuk dengan email/nomor HP, atau impor Cookie di Pengaturan Akun.",
   "已在系统浏览器打开站点，登录后可在账号设置导入 Cookie": "Situs dibuka di browser sistem. Masuk di sana, lalu impor Cookie di Pengaturan Akun.",
   "Google OAuth 按政策需使用系统浏览器，请使用邮箱/手机号登录，或在账号设置中通过「导入 Cookie」载入登录态": "Google OAuth harus lewat browser sistem. Masuk dengan email/nomor HP, atau impor Cookie di Pengaturan Akun.",
+  "当前设备系统 WebView 不支持 MULTI_PROFILE 多资料隔离，请先更新 Android System WebView 后重试": "WebView sistem perangkat ini tidak mendukung isolasi multi-profil (MULTI_PROFILE), jadi aplikasi memakai mode profil tunggal. Perbarui Android System WebView lalu coba lagi bila ingin isolasi penuh antar-akun.",
+  "当前系统 WKWebView 不支持独立会话隔离（需 iOS 16+）": "WKWebView sistem saat ini tidak mendukung isolasi sesi terpisah (perlu iOS 16+).",
+  "JSON Cookie 必须是数组或包含 cookies 数组的对象": "Cookie JSON harus berupa array atau objek yang berisi array cookies.",
+  "未解析到适用于当前服务的有效 Cookie，请检查粘贴格式或域名": "Tidak ditemukan Cookie yang valid untuk layanan ini. Periksa format tempelan atau domainnya.",
+  "存在 UUID 归属冲突，请先完成归属裁决": "Ada konflik kepemilikan UUID. Selesaikan penentuan kepemilikannya dulu.",
+  "该账号正在清理缓存，请稍后再试": "Akun ini sedang membersihkan cache. Coba lagi sebentar lagi.",
+  "未找到对应的账号记录": "Data akun yang dimaksud tidak ditemukan.",
+  "该账号暂无可复制的 Cookie，请先登录": "Akun ini belum punya Cookie yang bisa disalin. Masuk dulu.",
+  "缺少 Muse 登录 Cookie": "Cookie masuk Muse tidak ada.",
   "该账号正在清理本地资料，请稍后重试或重新创建": "Data lokal akun masih dibersihkan. Coba lagi sebentar lagi atau buat ulang.",
   "账号归属核对失败，已回到管理页": "Pemeriksaan kepemilikan akun gagal; kembali ke pengelola akun.",
   "上次已提交账号的系统 Profile 已丢失，已停留在管理页": "Profil sistem akun tersimpan tidak ditemukan; tetap di pengelola akun.",
@@ -620,8 +629,10 @@ const BACKEND_PATTERN_RULES_ID: ReadonlyArray<readonly [RegExp, (...args: string
   [/^已切换到话题：(.+)$/, (_, title) => `Beralih ke topik: ${title}`],
   [/^已归档并开启新的\s*(.+?)\s*对话$/, (_, name) => `Diarsipkan, percakapan ${tBackend(name)} baru dimulai`],
   [/^已导出对话记录至下载目录：(.+)$/, (_, file) => `Percakapan diekspor ke folder Unduhan: ${file}`],
-  [/^(打开独立会话页面失败|页面加载失败|拉起系统浏览器完成 Google 授权失败|拉起系统浏览器失败|写入 Cookie 失败|读取账号 Cookie 失败|网络请求失败|Muse lease-vm 失败|代理配置未就绪)[:：]?\s*(.*)$/, (_, prefix, rest) => {
+  [/^(打开独立会话页面失败|页面加载失败|拉起系统浏览器完成 Google 授权失败|拉起系统浏览器失败|写入 Cookie 失败|读取账号 Cookie 失败|网络请求失败|Muse lease-vm 失败|代理配置未就绪|检测移动端 WebView 独立容器能力失败|切换单资料会话失败)[:：]?\s*(.*)$/, (_, prefix, rest) => {
     const labelMap: Record<string, string> = {
+      "检测移动端 WebView 独立容器能力失败": "Gagal memeriksa kemampuan isolasi WebView di perangkat ini",
+      "切换单资料会话失败": "Gagal beralih sesi profil tunggal",
       "打开独立会话页面失败": "Gagal membuka sesi",
       "页面加载失败": "Gagal memuat halaman",
       "拉起系统浏览器完成 Google 授权失败": "Gagal membuka browser sistem untuk masuk Google",

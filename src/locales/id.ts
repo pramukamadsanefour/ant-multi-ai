@@ -7,6 +7,7 @@
 export const indonesian = {
   // umum/nav
   "已登录账号": "Akun yang sudah login",
+  "待登录账号": "Akun belum login",
   // umum/media-composer
   "移除附件": "Hapus lampiran",
   "路径": "Jalur",

@@ -15,7 +15,12 @@ function localizeProviderShortName(prov: Pick<ProviderInfo, "shortName"> | null 
 
 function localizeAccountAlias(alias: string | null | undefined): string {
   const clean = (alias ?? "").trim();
-  return clean === "已登录账号" ? t("已登录账号") : (alias ?? "");
+  // "待登录账号" adalah penanda auto_alias dari backend untuk akun yang
+  // belum login; tampilkan terjemahannya, jangan ubah alias aslinya.
+  if (clean === "已登录账号" || clean === "待登录账号") {
+    return t(clean);
+  }
+  return alias ?? "";
 }
 import "./styles.css";
 import type {

@@ -1054,6 +1054,7 @@ export const english = {
   "小豆 · 豆包": "Xiaodou · Doubao",
   "已启用": "Enabled",
   "已登录账号": "Signed-in account",
+  "待登录账号": "Not signed in",
   "协议已连接": "Connected",
   "余 {0}": "{0} left",
   "[用户]": "[User]",

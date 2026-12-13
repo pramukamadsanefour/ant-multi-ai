@@ -86,10 +86,15 @@ jobs:
       - run: npm run tauri -- android init --ci --skip-targets-install
       - name: Build test APK
         if: env.APK_VARIANT == 'debug'
+        env:
+          # APK uji cukup arm64 (HP Kakak) dan tanpa simbol debug agar
+          # ukurannya wajar — universal 4 ABI + simbol = 1,16 GB.
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_DEV_STRIP: "symbols"
         run: |
           ok=0
           for attempt in 1 2 3; do
-            if npm run tauri -- android build --debug --apk --ci; then
+            if npm run tauri -- android build --debug --apk --ci --target aarch64; then
               ok=1
               break
             fi
@@ -99,7 +104,8 @@ jobs:
           if [ "$ok" -ne 1 ]; then
             exit 1
           fi
-          cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk "$RUNNER_TEMP/ant-multi-ai-debug.apk"
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -1)
+          cp "$apk" "$RUNNER_TEMP/ant-multi-ai-debug.apk"
       - name: Build release APK
         if: env.APK_VARIANT == 'release'
         run: |

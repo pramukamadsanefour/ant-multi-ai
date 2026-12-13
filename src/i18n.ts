@@ -17,8 +17,8 @@ function loadLanguage(): AppLanguage {
     if (saved === "zh-CN" || saved === "en" || saved === "id") return saved;
   } catch {
   }
-  if (/^id(?:-|$)/i.test(navigator.language)) return "id";
-  return /^zh(?:-|$)/i.test(navigator.language) ? "zh-CN" : "en";
+  // Aplikasi Indonesia: pertama kali (belum ada pilihan tersimpan) = id.
+  return "id";
 }
 
 let language = loadLanguage();
@@ -501,6 +501,149 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
   [/^已将\s*(\d+)\s*个账号切回网页端模式$/, (_, n) => `Switched ${n} accounts back to web view mode`],
 ];
 
+// Subset Milestone 1 (Muse saja): label kuota, status sesi Muse,
+// pesan impor Cookie, status akun/chat, error umum akun/chat.
+// Entri provider lain (Hark/Cue/Xiaodou/Dot), sinkronisasi, desktop,
+// dan ekstensi sengaja belum diterjemahkan — fallback zh dulu.
+const BACKEND_EXACT_ID: Readonly<Record<string, string>> = {
+  "每日上限": "Batas harian",
+  "每月上限": "Batas bulanan",
+  "周限额": "Batas mingguan",
+  "5小时限额": "Batas 5 jam",
+  "5小时": "5 jam",
+  "每日": "Harian",
+  "月上限": "Bulanan",
+  "额外": "Ekstra",
+  "额外的使用额度": "Kuota penggunaan ekstra",
+  "额外额度": "Kuota ekstra",
+  "基础额度": "Kuota dasar",
+  "免费额度": "Kuota gratis",
+  "订阅版": "Berlangganan",
+  "赠送版": "Bonus",
+  "免费版": "Gratis",
+  "无限额度": "Tanpa batas",
+  "额度充足": "Kuota cukup",
+  "额度偏低": "Kuota menipis",
+  "额度已用尽": "Kuota habis",
+  "已用尽": "Habis",
+  "已满": "Penuh",
+  "用尽": "Habis",
+  "已限额": "Kena batas",
+  "从不过期": "Tidak pernah kedaluwarsa",
+  "正在同步额度…": "Menyinkronkan kuota…",
+  "协议已连接": "Terhubung",
+  "即将重置": "Segera reset",
+  "Credits 可用": "Credits tersedia",
+  "Credits 无限": "Credits tanpa batas",
+  "正常": "Normal",
+  "可用": "Tersedia",
+  "套餐": "Paket",
+  "今日": "Hari ini",
+  "周": "Mingguan",
+  "已同步 Muse 轻量协议状态与额度": "Status dan kuota Muse tersinkron",
+  "已通过 Cookie 更新账号登录态并刷新页面": "Sesi diperbarui lewat Cookie, halaman dimuat ulang",
+  "已通过 Cookie 更新账号登录态，点击账号即可加载": "Sesi diperbarui lewat Cookie. Ketuk akun untuk memuat",
+  "已通过 Cookie 更新账号登录态，点击账号即可进入": "Sesi diperbarui lewat Cookie. Ketuk akun untuk membuka",
+  "已通过 Cookie 添加一个账号": "Akun ditambahkan lewat Cookie",
+  "已在应用内打开 Google 授权弹窗，完成授权后将自动返回…": "Popup masuk Google terbuka di aplikasi. Otomatis kembali setelah selesai…",
+  "已在系统浏览器打开 Google 授权页；完成授权后本页连接器状态会自动同步（如回调页提示登录，请在系统浏览器登录同一 Muse 账号）": "Masuk Google dibuka di browser sistem. Masuk dengan akun Muse yang sama agar tersinkron otomatis.",
+  "Google OAuth 按政策禁止内嵌 WebView，请使用邮箱、手机号登录，或点击账号设置使用「导入 Cookie」载入系统浏览器登录态": "Google OAuth melarang WebView tertanam. Masuk dengan email/nomor HP, atau impor Cookie di Pengaturan Akun.",
+  "已在系统浏览器打开站点，登录后可在账号设置导入 Cookie": "Situs dibuka di browser sistem. Masuk di sana, lalu impor Cookie di Pengaturan Akun.",
+  "Google OAuth 按政策需使用系统浏览器，请使用邮箱/手机号登录，或在账号设置中通过「导入 Cookie」载入登录态": "Google OAuth harus lewat browser sistem. Masuk dengan email/nomor HP, atau impor Cookie di Pengaturan Akun.",
+  "该账号正在清理本地资料，请稍后重试或重新创建": "Data lokal akun masih dibersihkan. Coba lagi sebentar lagi atau buat ulang.",
+  "账号归属核对失败，已回到管理页": "Pemeriksaan kepemilikan akun gagal; kembali ke pengelola akun.",
+  "上次已提交账号的系统 Profile 已丢失，已停留在管理页": "Profil sistem akun tersimpan tidak ditemukan; tetap di pengelola akun.",
+  "上次记录的账号键不存在或已清理，已回到管理页": "Akun aktif terakhir sudah tidak ada; kembali ke pengelola akun.",
+  "当前没有需要切换的账号": "Tidak ada akun yang perlu dialihkan",
+  "Muse 会话未登录": "Muse belum masuk",
+  "Muse 登录已过期": "Sesi Muse kedaluwarsa",
+  "Muse CVM 机密实例需走网页端": "Instans CVM Muse harus lewat tampilan web",
+  "Muse VM 暂未分配，回退 WebView": "VM Muse belum siap; kembali ke WebView",
+  "登录失败": "Gagal masuk",
+  "服务繁忙": "Server sibuk",
+  "服务内部繁忙": "Server sibuk",
+  "Muse 审批 ID 格式无效": "Format ID persetujuan Muse tidak valid",
+  "网页会话收到新回复": "Balasan baru diterima di sesi web",
+  "同步时上轮回复未完成": "Balasan sebelumnya belum selesai saat sinkronisasi",
+  "附件内容为空": "Isi lampiran kosong",
+  "等待页面预热连接后自动发送…": "Menunggu halaman siap, lalu terkirim otomatis…",
+  "等待页面就绪，正在重试发送…": "Menunggu halaman siap, mencoba mengirim lagi…",
+  "等待浏览器授权超过 10 分钟，请重新登录": "Otorisasi browser melebihi 10 menit, silakan masuk lagi",
+  "写入账号 Cookie 中断": "Penulisan Cookie akun terputus",
+  "写入账号 Cookie 超时": "Penulisan Cookie akun kehabisan waktu",
+  "读取账号 Cookie 失败": "Gagal membaca Cookie akun",
+  "读取账号 Cookie 中断": "Pembacaan Cookie akun terputus",
+  "读取账号 Cookie 超时": "Pembacaan Cookie akun kehabisan waktu",
+};
+
+const ID_MONTHS = [
+  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+  "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+];
+
+function idResetDate(day: string, month: string, year?: string, time?: string): string {
+  const date = `${Number(day)} ${ID_MONTHS[Number(month) - 1] ?? month}${year ? ` ${year}` : ""}`;
+  return time ? `Reset ${date} pukul ${time}` : `Reset ${date}`;
+}
+
+// Pola id subset kuota/reset + status akun/chat. Urutan meniru
+// BACKEND_PATTERN_RULES: spesifik sebelum umum (mis. tanggal lengkap
+// sebelum "…重置" generik, sisa persen sebelum sisa bebas).
+const BACKEND_PATTERN_RULES_ID: ReadonlyArray<readonly [RegExp, (...args: string[]) => string]> = [
+  [/^(.+?)\s*·\s*每日$/, (_, p) => `${tBackend(p)} · Harian`],
+  [/^(.+?)\s*·\s*每月$/, (_, p) => `${tBackend(p)} · Bulanan`],
+  [/^(?:已使用|已用)\s*(\d+(?:\.\d+)?)%$/, (_, pct) => `Terpakai ${pct}%`],
+  [/^已用\s*(.+?)\s*\/\s*(.+)$/, (_, u, total) => `Terpakai ${u} / ${total}`],
+  [/^(\d+(?:\.\d+)?)%（剩余\s*(.+?)）$/, (_, pct, rem) => `${pct}% (sisa ${rem})`],
+  [/^剩余\s*(\d+(?:\.\d+)?)%$/, (_, pct) => `Sisa ${pct}%`],
+  [/^剩余(?:额度)?\s*(.+)$/, (_, rem) => `Sisa ${rem}`],
+  [/^余\s*(.+?)\s*积分$/, (_, rem) => `Sisa ${rem} credits`],
+  [/^余\s*(.+)$/, (_, rem) => `Sisa ${rem}`],
+  [/^(.+?)\s*积分$/, (_, n) => `${n} credits`],
+  [/^Credits 余额\s*(.+)$/, (_, bal) => `Credits: ${bal}`],
+  [/^当前\s*(.+?)\s*\/\s*(.+)$/, (_, cur, max) => `${cur} / ${max}`],
+  [/^今天\s*(.+?)\s*重置$/, (_, tm) => `Reset hari ini pukul ${tm}`],
+  [/^明天\s*(.+?)\s*重置$/, (_, tm) => `Reset besok pukul ${tm}`],
+  [/^(?:将在\s*)?(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s*([0-9:]+))?\s*重置$/, (_, y, m, d, tm) => idResetDate(d, m, y, tm)],
+  [/^(?:将在\s*)?(\d{1,2})月(\d{1,2})日(?:\s*([0-9:]+))?\s*重置$/, (_, m, d, tm) => idResetDate(d, m, undefined, tm)],
+  [/^(?:每周限额将在|周限额重置时间[:：]?|将在)\s*(.+?)\s*重置$/, (_, val) => `Reset ${val}`],
+  [/^(?:每周限额将在|周限额重置时间[:：]?|将在)\s*(.+)$/, (_, val) => `Reset ${val}`],
+  [/^约\s*(\d+)\s*天后重置$/, (_, d) => `Reset dalam ±${d} hari`],
+  [/^约\s*(\d+)\s*小时\s*(\d+)\s*分\s*后重置$/, (_, h, m) => `Reset dalam ±${h} jam ${m} menit`],
+  [/^约\s*(\d+)\s*小时后重置$/, (_, h) => `Reset dalam ±${h} jam`],
+  [/^约\s*(\d+)\s*分钟后重置$/, (_, m) => `Reset dalam ±${m} menit`],
+  [/^(.+?)\s*重置$/, (_, tm) => `Reset ${tm}`],
+  [/^周期[:：]\s*(.+)$/, (_, period) => `Periode: ${period}`],
+  [/^有效期至\s*(.+)$/, (_, d) => `Berlaku hingga ${d}`],
+  [/^(.+?)额度$/, (_, name) => `Kuota ${tBackend(name)}`],
+  [/^Muse VM 状态异常 \(([^)]+)\)，回退 WebView$/, (_, s) => `Status VM Muse tidak normal (${s}); kembali ke WebView`],
+  [/^已切换到话题：(.+)$/, (_, title) => `Beralih ke topik: ${title}`],
+  [/^已归档并开启新的\s*(.+?)\s*对话$/, (_, name) => `Diarsipkan, percakapan ${tBackend(name)} baru dimulai`],
+  [/^已导出对话记录至下载目录：(.+)$/, (_, file) => `Percakapan diekspor ke folder Unduhan: ${file}`],
+  [/^(打开独立会话页面失败|页面加载失败|拉起系统浏览器完成 Google 授权失败|拉起系统浏览器失败|写入 Cookie 失败|读取账号 Cookie 失败|网络请求失败|Muse lease-vm 失败|代理配置未就绪)[:：]?\s*(.*)$/, (_, prefix, rest) => {
+    const labelMap: Record<string, string> = {
+      "打开独立会话页面失败": "Gagal membuka sesi",
+      "页面加载失败": "Gagal memuat halaman",
+      "拉起系统浏览器完成 Google 授权失败": "Gagal membuka browser sistem untuk masuk Google",
+      "拉起系统浏览器失败": "Gagal membuka browser sistem",
+      "写入 Cookie 失败": "Gagal menulis Cookie",
+      "读取账号 Cookie 失败": "Gagal membaca Cookie akun",
+      "网络请求失败": "Permintaan jaringan gagal",
+      "Muse lease-vm 失败": "lease-vm Muse gagal",
+      "代理配置未就绪": "Konfigurasi proxy belum siap",
+    };
+    const head = labelMap[prefix] ?? "Operasi gagal";
+    return rest ? `${head}: ${tBackend(rest)}` : head;
+  }],
+  [/^(.+?)（HTTP\s*(\d+)）$/, (_, msg, code) => `${tBackend(msg)} (HTTP ${code})`],
+  [/^(.+?)\s*\(HTTP\s*(\d+)\)$/, (_, msg, code) => `${tBackend(msg)} (HTTP ${code})`],
+  [/^解析上传附件「(.+?)」失败[:：]\s*(.*)$/, (_, name, err) => `Gagal membaca lampiran "${name}": ${tBackend(err)}`],
+  [/^缓存上传附件「(.+?)」失败[:：]\s*(.*)$/, (_, name, err) => `Gagal menyimpan lampiran "${name}" ke cache: ${tBackend(err)}`],
+  [/^保存文件失败[:：]\s*(.*)$/, (_, err) => `Gagal menyimpan file: ${tBackend(err)}`],
+  [/^已将\s*(\d+)\s*个账号切换为原生轻量模式$/, (_, n) => `${n} akun dialihkan ke mode ringan native`],
+  [/^已将\s*(\d+)\s*个账号切回网页端模式$/, (_, n) => `${n} akun dikembalikan ke mode web`],
+];
+
 export function tBackend(source: string): string {
   const table = currentTranslations();
   if (!table || !source || !CJK_RE.test(source)) {
@@ -510,9 +653,17 @@ export function tBackend(source: string): string {
   if (Object.hasOwn(table, trimmed)) {
     return table[trimmed];
   }
-  // BACKEND_EXACT_EN / BACKEND_PATTERN_RULES hanya berisi terjemahan Inggris;
-  // untuk locale id, pesan backend yang belum diterjemahkan tampil zh dulu.
-  if (language !== "en") {
+  if (language === "id") {
+    if (Object.hasOwn(BACKEND_EXACT_ID, trimmed)) {
+      return BACKEND_EXACT_ID[trimmed];
+    }
+    for (const [re, formatter] of BACKEND_PATTERN_RULES_ID) {
+      const match = trimmed.match(re);
+      if (match) {
+        return formatter(...match);
+      }
+    }
+    // Belum diterjemahkan (provider lain/sinkronisasi/desktop): zh dulu.
     return source;
   }
   if (Object.hasOwn(BACKEND_EXACT_EN, trimmed)) {

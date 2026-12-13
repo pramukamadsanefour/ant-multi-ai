@@ -1437,4 +1437,8 @@ export const english = {
   "勾选要显示的平台或分组，使用上下按钮调整先后顺序（「全部」固定在首位）。": "Check tabs to display and adjust order (“All” stays first).",
   "{0} 项": "{0} items",
   "已保存筛选栏设置": "Filter bar preferences saved",
+  // Konten preset skill grup (ditambah 2026-12-13; sebelumnya tidak ada di tabel)
+  "统一使用简体中文回复；直接给结论、关键依据和可执行方案，禁止客套和冗余铺垫。": "Always reply in English; lead with the conclusion, key evidence, and actionable steps. No pleasantries or padding.",
+  "分析技术方案时优先检查边界情况、并发竞争、权限安全与资源占用，明确指出取舍与潜在风险。": "When reviewing technical designs, check edge cases, concurrency races, permission security, and resource usage first; call out trade-offs and potential risks explicitly.",
+  "若共享上下文或前序成员发言存在矛盾、假设漏洞或遗漏，请先指出修正，再给出补充判断。": "If the shared context or earlier member messages contain contradictions, flawed assumptions, or gaps, point them out and correct them first, then add your assessment.",
 } as const;

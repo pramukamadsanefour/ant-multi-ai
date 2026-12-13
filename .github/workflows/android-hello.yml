@@ -48,15 +48,22 @@ jobs:
           // Maven Central (repo.maven.apache.org) membatasi unduhan dari
           // runner GitHub Actions dengan HTTP 429. Mirror Google dipakai
           // lebih dulu agar resolusi dependensi tidak kena batas itu.
+          // Semua repositori bawaan tetap dideklarasikan: mendeklarasikan
+          // satu repositori saja menghapus default Gradle Plugin Portal.
           beforeSettings { settings ->
               settings.pluginManagement {
                   repositories {
                       maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
+                      gradlePluginPortal()
+                      google()
+                      mavenCentral()
                   }
               }
               settings.dependencyResolutionManagement {
                   repositories {
                       maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
+                      google()
+                      mavenCentral()
                   }
               }
           }

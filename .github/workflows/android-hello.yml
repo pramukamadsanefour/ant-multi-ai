@@ -83,6 +83,19 @@ jobs:
         with:
           workspaces: ./src-tauri -> target
       - run: npm ci
+      - name: Set Android version code
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const path = 'src-tauri/tauri.conf.json';
+          const config = JSON.parse(fs.readFileSync(path, 'utf8'));
+          const runNumber = Number(process.env.GITHUB_RUN_NUMBER);
+          const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+          const versionCode = 100000 + runNumber * 100 + runAttempt;
+          config.bundle.android.versionCode = versionCode;
+          fs.writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
+          console.log(`Android versionCode: ${versionCode}`);
+          NODE
       - run: npm run tauri -- android init --ci --skip-targets-install
       - name: Build test APK
         if: env.APK_VARIANT == 'debug'
@@ -105,7 +118,25 @@ jobs:
             exit 1
           fi
           apk=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -1)
-          cp "$apk" "$RUNNER_TEMP/ant-multi-ai-debug.apk"
+          cp "$apk" "$RUNNER_TEMP/ant-multi-ai-debug-unsigned.apk"
+      - name: Sign debug APK with permanent key
+        if: env.APK_VARIANT == 'debug'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          : "${ANDROID_KEYSTORE_BASE64:?Missing permanent keystore}"
+          keystore="$RUNNER_TEMP/android-permanent.keystore"
+          trap 'rm -f "$keystore" "$RUNNER_TEMP/ant-multi-ai-debug-unsigned.apk"' EXIT
+          printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
+            --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$RUNNER_TEMP/ant-multi-ai-debug.apk" \
+            "$RUNNER_TEMP/ant-multi-ai-debug-unsigned.apk"
       - name: Build release APK
         if: env.APK_VARIANT == 'release'
         run: |
@@ -140,7 +171,10 @@ jobs:
             --out "$RUNNER_TEMP/ant-multi-ai-release.apk" \
             src-tauri/gen/android/app/build/outputs/apk/universal/release/*-unsigned.apk
       - name: Verify APK signature
-        run: '"$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify "$RUNNER_TEMP"/ant-multi-ai-*.apk'
+        run: |
+          for apk in "$RUNNER_TEMP"/ant-multi-ai-*.apk; do
+            "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --print-certs "$apk"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: ant-multi-ai-universal-${{ env.APK_VARIANT }}

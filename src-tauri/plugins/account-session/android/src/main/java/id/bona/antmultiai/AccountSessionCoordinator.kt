@@ -20,6 +20,7 @@ data class AndroidAccountSessionSpec(
     val switchSeq: Long,
     val viewInstanceId: Long,
     val isColdStart: Boolean,
+    val singleProfile: Boolean = false,
 )
 
 object AccountSessionCoordinator {

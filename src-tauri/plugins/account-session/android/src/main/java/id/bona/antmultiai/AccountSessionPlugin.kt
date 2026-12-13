@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.PersistableBundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -100,6 +102,7 @@ class OpenSessionArgs {
     var switchSeq: Long = 0L
     var viewInstanceId: Long = 0L
     var isColdStart: Boolean = false
+    var singleProfile: Boolean = false
 }
 
 @InvokeArg
@@ -279,11 +282,11 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             val args = invoke.parseArgs(OpenSessionArgs::class.java)
             activity.runOnUiThread {
                 try {
-                    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    if (!args.singleProfile && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                         invoke.reject(AccountSessionLanguage.text("系统 WebView 不支持 MULTI_PROFILE", "System WebView does not support MULTI_PROFILE"))
                         return@runOnUiThread
                     }
-                    if (args.isColdStart) {
+                    if (!args.singleProfile && args.isColdStart) {
                         val allNames = ProfileStore.getInstance().allProfileNames
                         if (!allNames.contains(args.uuid)) {
                             invoke.reject(AccountSessionLanguage.text("已提交账号的 Profile 不存在", "Account profile does not exist"))
@@ -305,6 +308,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         switchSeq = args.switchSeq,
                         viewInstanceId = args.viewInstanceId,
                         isColdStart = args.isColdStart,
+                        singleProfile = args.singleProfile,
                     )
 
                     val existing = AccountSessionCoordinator.beginSession(spec)
@@ -388,13 +392,11 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 val cookies = if (!args.text.isNullOrEmpty()) {
                     args.text!!
-                } else {
-                    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                        invoke.reject(AccountSessionLanguage.text("系统 WebView 不支持 MULTI_PROFILE", "System WebView does not support MULTI_PROFILE"))
-                        return@runOnUiThread
-                    }
+                } else if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                     ProfileStore.getInstance().getProfile(args.uuid)
                         ?.cookieManager?.getCookie(args.url)
+                } else {
+                    CookieManager.getInstance().getCookie(args.url)
                 }
                 if (cookies.isNullOrEmpty()) {
                     invoke.reject(AccountSessionLanguage.text("该账号暂无可复制的 Cookie，请先登录", "No cookies to copy yet. Please sign in first."))
@@ -424,11 +426,11 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(ImportProfileCookiesArgs::class.java)
         activity.runOnUiThread {
             try {
-                if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                    invoke.reject(AccountSessionLanguage.text("系统 WebView 不支持 MULTI_PROFILE", "System WebView does not support MULTI_PROFILE"))
-                    return@runOnUiThread
+                val cookieManager = if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    ProfileStore.getInstance().getOrCreateProfile(args.uuid).cookieManager
+                } else {
+                    CookieManager.getInstance()
                 }
-                val cookieManager = ProfileStore.getInstance().getOrCreateProfile(args.uuid).cookieManager
                 cookieManager.setAcceptCookie(true)
                 val pairs = ArrayList<Pair<String, String>>()
                 if (args.cookieSpecs.isNotEmpty()) {
@@ -507,11 +509,11 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(ExportProfileCookiesArgs::class.java)
         activity.runOnUiThread {
             try {
-                if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                    invoke.reject(AccountSessionLanguage.text("系统 WebView 不支持 MULTI_PROFILE", "System WebView does not support MULTI_PROFILE"))
-                    return@runOnUiThread
+                val cookieManager = if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    ProfileStore.getInstance().getProfile(args.uuid)?.cookieManager
+                } else {
+                    CookieManager.getInstance()
                 }
-                val cookieManager = ProfileStore.getInstance().getProfile(args.uuid)?.cookieManager
                 val arr = JSArray()
                 val allowedSet = args.allowedHosts
                     .map { it.trim().trimStart('.').lowercase() }
@@ -562,6 +564,26 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 invoke.resolve(ret)
             } catch (error: Exception) {
                 invoke.reject(AccountSessionLanguage.text("导出 Cookie 失败，请稍后重试", "Failed to export cookies. Please retry later."))
+            }
+        }
+    }
+
+    @Command
+    fun clearDefaultProfileData(invoke: Invoke) {
+        activity.runOnUiThread {
+            try {
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.removeAllCookies {
+                    try {
+                        WebStorage.getInstance().deleteAllData()
+                        cookieManager.flush()
+                        invoke.resolve(JSObject())
+                    } catch (error: Exception) {
+                        invoke.reject(AccountSessionLanguage.text("清理默认 Profile 数据失败，请稍后重试", "Failed to clear default profile data. Please retry later."))
+                    }
+                }
+            } catch (error: Exception) {
+                invoke.reject(AccountSessionLanguage.text("清理默认 Profile 数据失败，请稍后重试", "Failed to clear default profile data. Please retry later."))
             }
         }
     }

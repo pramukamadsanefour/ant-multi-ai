@@ -22,6 +22,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
@@ -1461,7 +1462,7 @@ class AccountWebActivity : AppCompatActivity() {
         headerTitleView.text = AccountSessionLanguage.text("正在核验会话…", "Verifying session…")
         loadingView.visibility = View.VISIBLE
 
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        if (!spec.singleProfile && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             AccountSessionCoordinator.emitSessionFailed(
                 spec.switchSeq,
                 spec.viewInstanceId,
@@ -1475,26 +1476,28 @@ class AccountWebActivity : AppCompatActivity() {
             return
         }
 
-        val cached = RecentAccountPages.take(this, spec)
+        val cached = if (spec.singleProfile) null else RecentAccountPages.take(this, spec)
         var wv: WebView? = cached
         try {
             val created = wv ?: WebView(MutableContextWrapper(applicationContext))
             wv = created
-            if (cached == null) WebViewCompat.setProfile(created, spec.uuid)
-            val actualProfile = WebViewCompat.getProfile(created).name
-            if (actualProfile != spec.uuid) {
-                created.destroy()
-                AccountSessionCoordinator.emitSessionFailed(
-                    spec.switchSeq,
-                    spec.viewInstanceId,
-                    AccountSessionLanguage.text(
-                        "Android WebView Profile 核对不匹配，已阻止加载",
-                        "Android WebView profile verification failed",
-                    ),
-                )
-                closingFromManager = true
-                finish()
-                return
+            if (!spec.singleProfile) {
+                if (cached == null) WebViewCompat.setProfile(created, spec.uuid)
+                val actualProfile = WebViewCompat.getProfile(created).name
+                if (actualProfile != spec.uuid) {
+                    created.destroy()
+                    AccountSessionCoordinator.emitSessionFailed(
+                        spec.switchSeq,
+                        spec.viewInstanceId,
+                        AccountSessionLanguage.text(
+                            "Android WebView Profile 核对不匹配，已阻止加载",
+                            "Android WebView profile verification failed",
+                        ),
+                    )
+                    closingFromManager = true
+                    finish()
+                    return
+                }
             }
 
             (created.context as MutableContextWrapper).baseContext = this
@@ -1553,10 +1556,14 @@ class AccountWebActivity : AppCompatActivity() {
 
                 override fun onPageCommitVisible(view: WebView, url: String) {
                     if (!ownsMainView(view, spec)) return
-                    val boundName = try {
-                        WebViewCompat.getProfile(view).name
-                    } catch (ignored: Throwable) {
-                        ""
+                    val boundName = if (spec.singleProfile) {
+                        spec.uuid
+                    } else {
+                        try {
+                            WebViewCompat.getProfile(view).name
+                        } catch (ignored: Throwable) {
+                            ""
+                        }
                     }
                     val uri = Uri.parse(url)
                     if (boundName != spec.uuid ||
@@ -1800,15 +1807,17 @@ class AccountWebActivity : AppCompatActivity() {
         resultMsg: Message,
     ): Boolean {
         val popup = WebView(this)
-        try {
-            WebViewCompat.setProfile(popup, spec.uuid)
-            if (WebViewCompat.getProfile(popup).name != spec.uuid) {
+        if (!spec.singleProfile) {
+            try {
+                WebViewCompat.setProfile(popup, spec.uuid)
+                if (WebViewCompat.getProfile(popup).name != spec.uuid) {
+                    popup.destroy()
+                    return false
+                }
+            } catch (ignored: Throwable) {
                 popup.destroy()
                 return false
             }
-        } catch (ignored: Throwable) {
-            popup.destroy()
-            return false
         }
 
         popupInputEnabled = false
@@ -1859,10 +1868,14 @@ class AccountWebActivity : AppCompatActivity() {
                 if (url == "about:blank") {
                     return
                 }
-                val boundName = try {
-                    WebViewCompat.getProfile(view).name
-                } catch (ignored: Throwable) {
-                    ""
+                val boundName = if (spec.singleProfile) {
+                    spec.uuid
+                } else {
+                    try {
+                        WebViewCompat.getProfile(view).name
+                    } catch (ignored: Throwable) {
+                        ""
+                    }
                 }
                 val uri = Uri.parse(url)
                 if (boundName != spec.uuid ||
@@ -2110,7 +2123,7 @@ class AccountWebActivity : AppCompatActivity() {
     private fun releaseSessionViews(keepPage: Boolean = false) {
         val spec = currentSpec
         val view = mainWebView
-        val retain = keepPage && spec?.proxyUrl.isNullOrBlank() && mainInputEnabled &&
+        val retain = keepPage && spec?.singleProfile != true && spec?.proxyUrl.isNullOrBlank() && mainInputEnabled &&
             popupWebView == null && committedAuthority != null &&
             view?.url?.let(Uri::parse)?.encodedAuthority == committedAuthority
         activeSessionGeneration.incrementAndGet()
@@ -2149,7 +2162,11 @@ class AccountWebActivity : AppCompatActivity() {
         isPopup: Boolean,
     ) {
         runCatching {
-            val cm = WebViewCompat.getProfile(wv).cookieManager
+            val cm = if (spec.singleProfile) {
+                CookieManager.getInstance()
+            } else {
+                WebViewCompat.getProfile(wv).cookieManager
+            }
             cm.setAcceptCookie(true)
             cm.setAcceptThirdPartyCookies(wv, true)
         }
@@ -2350,9 +2367,13 @@ class AccountWebActivity : AppCompatActivity() {
                 val guessed = parseContentDispositionFilename(contentDisposition)
                     ?: runCatching { URLUtil.guessFileName(url, contentDisposition, mimeType) }.getOrNull()
                 val initialName = sanitizeDownloadFilename(guessed, mimeType)
-                val profileCookies = runCatching {
-                    WebViewCompat.getProfile(view).cookieManager
-                }.getOrNull()
+                val profileCookies = if (spec.singleProfile) {
+                    CookieManager.getInstance()
+                } else {
+                    runCatching {
+                        WebViewCompat.getProfile(view).cookieManager
+                    }.getOrNull()
+                }
                 val refererUrl = view.url?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
                     ?: mainWebView?.url
                 val effectiveUa = userAgent?.takeIf { it.isNotBlank() } ?: view.settings.userAgentString

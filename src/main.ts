@@ -7963,9 +7963,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       <div class="tpl-item-main">
                         <div class="tpl-item-head">
                           <code class="tpl-shortcut">/${escapeHtml(t.shortcut)}</code>
-                          <span class="tpl-title">${escapeHtml(t.title)}</span>
+                          <span class="tpl-title">${escapeHtml(tBackend(t.title))}</span>
                         </div>
-                        <div class="tpl-preview">${escapeHtml(t.content)}</div>
+                        <div class="tpl-preview">${escapeHtml(tBackend(t.content))}</div>
                       </div>
                       <div class="tpl-item-ops">
                         <button class="mini-btn" data-edit-tpl-id="${escapeHtml(t.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("编辑")}</button>
@@ -14062,10 +14062,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!picked || !inputEl || activeStart < 0) return;
       const cursor = inputEl.selectionStart ?? inputEl.value.length;
       const val = inputEl.value;
-      const nextVal = val.slice(0, activeStart) + picked.content + val.slice(cursor);
+      const insertText = tBackend(picked.content) + (picked.content.endsWith("\n") ? "\n" : "");
+      const nextVal = val.slice(0, activeStart) + insertText + val.slice(cursor);
       inputEl.value = nextVal;
       onDraftChange(nextVal);
-      const nextCursor = activeStart + picked.content.length;
+      const nextCursor = activeStart + insertText.length;
       inputEl.setSelectionRange(nextCursor, nextCursor);
       hide();
     };
@@ -14083,8 +14084,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           .map(
             (t, i) => `
           <button class="group-mention-item ${i === activeIdx ? "active" : ""}" data-slash-idx="${i}" type="button">
-            <span class="group-mention-item-label">/${escapeHtml(t.shortcut)} · ${escapeHtml(t.title)}</span>
-            <span class="group-mention-item-sub">${escapeHtml(t.content.slice(0, 48))}</span>
+            <span class="group-mention-item-label">/${escapeHtml(t.shortcut)} · ${escapeHtml(tBackend(t.title))}</span>
+            <span class="group-mention-item-sub">${escapeHtml(tBackend(t.content).slice(0, 48))}</span>
           </button>
         `
           )
@@ -20086,8 +20087,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!tpl) return;
       modal.editingId = tpl.id;
       modal.shortcutDraft = tpl.shortcut;
-      modal.titleDraft = tpl.title;
-      modal.contentDraft = tpl.content;
+      modal.titleDraft = tBackend(tpl.title);
+      modal.contentDraft = tBackend(tpl.content);
       modal.error = undefined;
       render();
     });

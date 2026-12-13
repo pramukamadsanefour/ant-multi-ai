@@ -18,7 +18,7 @@ on:
         required: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   android:
@@ -87,14 +87,26 @@ jobs:
         run: |
           node <<'NODE'
           const fs = require('fs');
-          const path = 'src-tauri/tauri.conf.json';
-          const config = JSON.parse(fs.readFileSync(path, 'utf8'));
           const runNumber = Number(process.env.GITHUB_RUN_NUMBER);
           const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
           const versionCode = 100000 + runNumber * 100 + runAttempt;
+          // versionName naik tiap run CI agar pembaruan dalam aplikasi
+          // mendeteksi rilis baru: 0.7.<run_number>, tag v0.7.<run_number>.
+          const versionName = `0.7.${runNumber}`;
+          const tauriPath = 'src-tauri/tauri.conf.json';
+          const config = JSON.parse(fs.readFileSync(tauriPath, 'utf8'));
+          config.version = versionName;
           config.bundle.android.versionCode = versionCode;
-          fs.writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
-          console.log(`Android versionCode: ${versionCode}`);
+          fs.writeFileSync(tauriPath, JSON.stringify(config, null, 2) + '\n');
+          const pkgPath = 'package.json';
+          const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+          pkg.version = versionName;
+          fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
+          fs.appendFileSync(
+            process.env.GITHUB_ENV,
+            `VERSION_NAME=${versionName}\nVERSION_CODE=${versionCode}\n`
+          );
+          console.log(`Android versionName: ${versionName}, versionCode: ${versionCode}`);
           NODE
       - run: npm run tauri -- android init --ci --skip-targets-install
       - name: Build test APK
@@ -175,6 +187,78 @@ jobs:
           for apk in "$RUNNER_TEMP"/ant-multi-ai-*.apk; do
             "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --print-certs "$apk"
           done
+      - name: Publish GitHub Release for in-app update
+        if: env.APK_VARIANT == 'debug' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version_name="${VERSION_NAME:-0.7.${GITHUB_RUN_NUMBER}}"
+          version_code="${VERSION_CODE:-$((100000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))}"
+          tag="v${version_name}"
+          asset_name="ant-multi-ai-${version_name}-android-release.apk"
+          release_dir="$RUNNER_TEMP/release"
+          mkdir -p "$release_dir"
+          cp "$RUNNER_TEMP/ant-multi-ai-debug.apk" "$release_dir/$asset_name"
+          sha256="$(sha256sum "$release_dir/$asset_name" | awk '{print $1}')"
+          size="$(stat -c%s "$release_dir/$asset_name")"
+          pub_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          tanggal="$(date -u +%Y-%m-%d)"
+          notes="Ant Multi AI v${version_name} (versionCode ${version_code}), diterbitkan ${tanggal}. Rilis otomatis dari CI untuk pembaruan dalam aplikasi."
+          cat > "$release_dir/release-notes.md" <<EOF
+          # Ant Multi AI v${version_name}
+
+          - Versi: ${version_name}
+          - versionCode: ${version_code}
+          - Tanggal: ${tanggal}
+          - Arsitektur: arm64-v8a
+
+          Rilis otomatis dari CI untuk pembaruan dalam aplikasi Ant Multi AI.
+          APK ditandatangani kunci permanen yang sama dengan versi sebelumnya,
+          sehingga dapat dipasang menimpa versi lama tanpa menghapus data.
+          EOF
+          VERSION_NAME="$version_name" ASSET_NAME="$asset_name" SHA256="$sha256" \
+          SIZE="$size" PUB_DATE="$pub_date" NOTES="$notes" RELEASE_DIR="$release_dir" \
+          node <<'NODE'
+          const fs = require('fs');
+          const version = process.env.VERSION_NAME;
+          const filename = process.env.ASSET_NAME;
+          const manifest = {
+            version,
+            notes: process.env.NOTES,
+            pub_date: process.env.PUB_DATE,
+            release_page_url: `https://github.com/pramukamadsanefour/ant-multi-ai/releases/tag/v${version}`,
+            platforms: {
+              android: {
+                url: `https://github.com/pramukamadsanefour/ant-multi-ai/releases/download/v${version}/${filename}`,
+                sha256: process.env.SHA256,
+                filename,
+                size: Number(process.env.SIZE),
+              },
+            },
+          };
+          fs.writeFileSync(
+            `${process.env.RELEASE_DIR}/latest.json`,
+            JSON.stringify(manifest, null, 2) + '\n'
+          );
+          console.log(JSON.stringify(manifest, null, 2));
+          NODE
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Rilis $tag sudah ada (rerun), memperbarui aset..."
+            gh release upload "$tag" "$release_dir/$asset_name" "$release_dir/latest.json" \
+              --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" \
+              --title "Ant Multi AI v${version_name}" \
+              --notes-file "$release_dir/release-notes.md"
+          else
+            gh release create "$tag" "$release_dir/$asset_name" "$release_dir/latest.json" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Ant Multi AI v${version_name}" \
+              --notes-file "$release_dir/release-notes.md"
+          fi
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" \
+            --json tagName,isDraft,isPrerelease,url,assets
       - uses: actions/upload-artifact@v7
         with:
           name: ant-multi-ai-universal-${{ env.APK_VARIANT }}

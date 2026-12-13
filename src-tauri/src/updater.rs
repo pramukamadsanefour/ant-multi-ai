@@ -6,11 +6,14 @@ use tauri::AppHandle;
 use tauri::Emitter;
 use url::Url;
 
-// URL pembaruan dalam aplikasi: KOSONG sampai Kakak punya repo GitHub sendiri.
-// check_for_updates() mengembalikan "tidak ada pembaruan" bila konstanta ini kosong.
-const LATEST_MANIFEST_URL: &str = "";
-const GITHUB_LATEST_API_URL: &str = "";
-const RELEASES_PAGE_URL: &str = "";
+// URL pembaruan dalam aplikasi: repo rilis Ant Multi AI sendiri.
+// CI menerbitkan GitHub Release (APK + latest.json) tiap build main;
+// check_for_updates() membaca manifest itu, fallback ke GitHub API.
+const LATEST_MANIFEST_URL: &str =
+  "https://github.com/pramukamadsanefour/ant-multi-ai/releases/latest/download/latest.json";
+const GITHUB_LATEST_API_URL: &str =
+  "https://api.github.com/repos/pramukamadsanefour/ant-multi-ai/releases/latest";
+const RELEASES_PAGE_URL: &str = "https://github.com/pramukamadsanefour/ant-multi-ai/releases";
 
 static UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
@@ -215,11 +218,11 @@ fn default_filename_for_platform(version: &str, url: &str) -> String {
   }
   let ver = clean_version(version);
   match crate::platform::current_platform_name() {
-    "macos" => format!("account-manager-{ver}-macos.app.tar.gz"),
-    "windows" => format!("account-manager-{ver}-windows-setup.exe"),
-    "android" => format!("account-manager-{ver}-android.apk"),
-    "ios" => "account-manager-ios-unsigned.ipa".to_string(),
-    _ => format!("account-manager-{ver}.bin"),
+    "macos" => format!("ant-multi-ai-{ver}-macos.app.tar.gz"),
+    "windows" => format!("ant-multi-ai-{ver}-windows-setup.exe"),
+    "android" => format!("ant-multi-ai-{ver}-android-release.apk"),
+    "ios" => "ant-multi-ai-ios-unsigned.ipa".to_string(),
+    _ => format!("ant-multi-ai-{ver}.bin"),
   }
 }
 
@@ -326,14 +329,13 @@ async fn fetch_text_with_status(
 
 pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, String> {
   let current_version = app.package_info().version.to_string();
-  // Repo rilis Ant Multi AI belum ada: jangan pernah memeriksa ke repo pembuat asli.
+  // Pengaman: jangan pernah memeriksa ke repo pembuat asli.
   if LATEST_MANIFEST_URL.is_empty() {
     return Ok(UpdateCheckResult {
       current_version: current_version.clone(),
       latest_version: current_version,
       has_update: false,
-      release_notes: "Pembaruan dalam aplikasi belum dikonfigurasi (repo GitHub Ant Multi AI belum ada)."
-        .to_string(),
+      release_notes: "Pembaruan dalam aplikasi belum dikonfigurasi.".to_string(),
       pub_date: None,
       download_url: None,
       sha256: None,
@@ -386,7 +388,7 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
       current_version: current_version.clone(),
       latest_version: current_version,
       has_update: false,
-      release_notes: "当前仓库尚未发布任何 GitHub Release 版本。".to_string(),
+      release_notes: "Belum ada rilis Ant Multi AI yang diterbitkan.".to_string(),
       pub_date: None,
       download_url: None,
       sha256: None,

@@ -1421,21 +1421,15 @@ impl MuseNoiseConn {
       Ok((status, _)) => return Err(format!("HTTP {status}")),
       Err(err) => return Err(err),
     };
-    let Some(arr) = val
-      .get("pending_approvals")
-      .or_else(|| val.get("pending"))
-      .or_else(|| val.get("approvals"))
-      .or_else(|| val.get("items"))
-      .or_else(|| {
-        val.get("data").and_then(|d| {
-          d.get("pending_approvals")
-            .or_else(|| d.get("pending"))
-            .or_else(|| d.get("approvals"))
-        })
-      })
-      .and_then(|v| v.as_array())
-      .or_else(|| val.as_array())
-    else {
+    // Daemon membungkus jawaban sebagai {"ok":true,"result":...} (terbukti
+    // dari panel pemantau 20 Des 2026); Sentinel mungkin sama. Cari larik
+    // persetujuannya di akar maupun di dalam bungkusnya, jangan menganggap
+    // "bungkus tidak dikenal" sebagai "tidak ada persetujuan".
+    let arr_owned = find_array_in_envelope(
+      &val,
+      &["pending_approvals", "pending", "approvals", "items"],
+    );
+    let Some(arr) = arr_owned.as_ref() else {
       return Ok(Vec::new());
     };
     let mut out = Vec::new();
@@ -3293,26 +3287,130 @@ async fn resolve_muse_media_candidates(
   }
 }
 
+/// Bungkus yang dipakai daemon Muse untuk jawaban unary: `{"ok":true,
+/// "result":...}`. Bukti nyatanya panel pemantau v0.7.13 (20 Des 2026):
+/// semua akun menjawab `kunci akar: ok, result; 0 entri` karena parser
+/// lama hanya membuka `data`, jadi riwayat yang sebenarnya ada di dalam
+/// `result` tidak pernah terlihat. Fungsi-fungsi di bawah mencari larik
+/// yang diminta di akar dan di dalam bungkus mana pun yang dikenal,
+/// beberapa tingkat dalam, termasuk bila bungkusnya larik langsung atau
+/// string JSON.
+const ENVELOPE_KEYS: [&str; 7] = [
+  "result", "data", "history", "transcript", "chat", "payload", "response",
+];
+
+fn maybe_json_string(val: &Value) -> Option<Value> {
+  let t = val.as_str()?.trim();
+  if (t.starts_with('{') || t.starts_with('[')) && t.len() < 8_000_000 {
+    serde_json::from_str::<Value>(t).ok()
+  } else {
+    None
+  }
+}
+
+/// Cari larik bernama salah satu `array_keys` (urut prioritas) di dalam
+/// `val` atau bungkusnya. Pencarian melebar per tingkat: kunci di tingkat
+/// yang lebih luar selalu menang, supaya `items` milik satu pesan tidak
+/// pernah tertukar dengan larik riwayatnya. Bila satu tingkat itu sendiri
+/// larik, larik itulah jawabannya.
+pub(crate) fn find_array_in_envelope(val: &Value, array_keys: &[&str]) -> Option<Vec<Value>> {
+  let mut level: Vec<Value> = vec![val.clone()];
+  for _depth in 0..5 {
+    // Larik langsung di tingkat ini (mis. result: [...]) hanya diterima
+    // bila isinya objek; larik string/angka bukan daftar entri.
+    for node in &level {
+      if let Some(arr) = node.as_array() {
+        if arr.iter().any(|v| v.is_object()) {
+          return Some(arr.clone());
+        }
+      }
+    }
+    for key in array_keys {
+      for node in &level {
+        if let Some(arr) = node.get(key).and_then(|v| v.as_array()) {
+          if arr.is_empty() || arr.iter().any(|v| v.is_object()) {
+            return Some(arr.clone());
+          }
+        }
+        if let Some(parsed) = node.get(key).and_then(maybe_json_string) {
+          if let Some(arr) = parsed.as_array() {
+            return Some(arr.clone());
+          }
+        }
+      }
+    }
+    let mut next: Vec<Value> = Vec::new();
+    for node in &level {
+      for key in ENVELOPE_KEYS {
+        if let Some(child) = node.get(key) {
+          if child.is_object() || child.is_array() {
+            next.push(child.clone());
+          } else if let Some(parsed) = maybe_json_string(child) {
+            next.push(parsed);
+          }
+        }
+      }
+    }
+    if next.is_empty() {
+      break;
+    }
+    level = next;
+  }
+  None
+}
+
+/// Entri riwayat `/chat/history`, dari bentuk apa pun yang dikenal:
+/// `{"ok":true,"result":{"chat_events":[...]}}` (yang terbukti di HP),
+/// `result` larik langsung, `data.messages`, transkrip bersarang, dst.
+/// Dipakai bersama pemantau notifikasi dan fallback media chat native —
+/// keduanya dulu punya salinan parser yang sama-sama tidak membuka
+/// `result`, jadi fallback media itu pun sebenarnya tidak pernah
+/// menemukan apa-apa dari riwayat.
+pub(crate) fn history_entries(hist_val: &Value) -> Vec<Value> {
+  find_array_in_envelope(
+    hist_val,
+    &["chat_events", "messages", "events", "entries", "history", "items"],
+  )
+  .unwrap_or_default()
+}
+
 pub(crate) fn history_entry_role(entry: &Value) -> String {
   let payload = entry.get("payload").unwrap_or(entry);
-  if let Some(r) = entry
-    .get("role")
-    .or_else(|| payload.get("role"))
-    .and_then(|v| v.as_str())
-  {
-    return r.trim().to_ascii_lowercase();
+  // Bentuk transkrip membungkus pesannya sekali lagi:
+  // {"type":"message","message":{"role":...,"content":[...]}}.
+  let message = entry
+    .get("message")
+    .filter(|v| v.is_object())
+    .or_else(|| payload.get("message").filter(|v| v.is_object()));
+  for container in [Some(entry), Some(payload), message].into_iter().flatten() {
+    if let Some(r) = container
+      .get("role")
+      .or_else(|| container.get("sender"))
+      .or_else(|| container.get("author"))
+      .and_then(|v| v.as_str())
+      .map(|r| r.trim().to_ascii_lowercase())
+      .filter(|r| !r.is_empty())
+    {
+      return r;
+    }
   }
   let ev_or_type = entry
     .get("event")
+    .or_else(|| entry.get("event_type"))
     .or_else(|| entry.get("type"))
+    .or_else(|| entry.get("kind"))
     .or_else(|| payload.get("type"))
     .and_then(|v| v.as_str())
     .unwrap_or("")
     .trim()
     .to_ascii_lowercase();
-  if ev_or_type == "message.user" || ev_or_type.ends_with(".user") {
+  if ev_or_type == "user" || ev_or_type.ends_with(".user") || ev_or_type == "human" {
     "user".to_string()
-  } else if ev_or_type == "message.assistant" || ev_or_type.ends_with(".assistant") {
+  } else if ev_or_type == "assistant"
+    || ev_or_type.ends_with(".assistant")
+    || ev_or_type == "agent"
+    || ev_or_type == "model"
+  {
     "assistant".to_string()
   } else {
     ev_or_type
@@ -3344,16 +3442,7 @@ fn extract_current_turn_history_media_candidates(
   seen_message_ids: &HashSet<String>,
   reply_text: &str,
 ) -> Vec<MuseMediaCandidate> {
-  let root = hist_val.get("data").unwrap_or(hist_val);
-  let Some(entries) = root
-    .get("chat_events")
-    .or_else(|| root.get("messages"))
-    .or_else(|| root.get("items"))
-    .and_then(|v| v.as_array())
-    .or_else(|| hist_val.as_array())
-  else {
-    return Vec::new();
-  };
+  let entries = history_entries(hist_val);
   if entries.is_empty() {
     return Vec::new();
   }
@@ -4930,6 +5019,12 @@ pub struct MuseNotifySnapshot {
   pub history: Option<Value>,
   pub approvals_error: Option<String>,
   pub history_error: Option<String>,
+  /// Bentuk baris yang didorong langganan `/chat/subscribe` selama
+  /// pemeriksaan ini: jumlah baris + nama event/kunci saja, tidak pernah
+  /// isinya. Jalur inilah yang terbukti jalan di chat native dan grup,
+  /// jadi kalau riwayatnya tetap tidak terbaca, baris ini yang
+  /// menunjukkan apakah server mendorong event ke koneksi pemantau.
+  pub subscribe_shape: String,
 }
 
 #[cfg_attr(desktop, allow(dead_code))]
@@ -5031,12 +5126,58 @@ pub async fn fetch_notify_snapshot(
       history_error.unwrap_or_default()
     )));
   }
+  let subscribe_shape = subscribe_lines_shape(&conn.queued_sub_lines);
   Ok(MuseNotifySnapshot {
     pending_approvals,
     history,
     approvals_error,
     history_error,
+    subscribe_shape,
   })
+}
+
+/// Ringkasan aman baris langganan: hitungan, nama event, nama kunci.
+/// Nilai string selain nama event yang bentuknya jelas nama (huruf,
+/// angka, titik, garis bawah) tidak pernah ikut.
+fn subscribe_lines_shape(lines: &std::collections::VecDeque<String>) -> String {
+  if lines.is_empty() {
+    return "langganan: 0 baris".to_string();
+  }
+  let mut events: Vec<String> = Vec::new();
+  let mut keys: Vec<String> = Vec::new();
+  for line in lines.iter().take(40) {
+    let Ok(val) = serde_json::from_str::<Value>(line) else {
+      continue;
+    };
+    if let Some(name) = val
+      .get("event")
+      .or_else(|| val.get("type"))
+      .and_then(|v| v.as_str())
+      .filter(|n| {
+        !n.is_empty()
+          && n.len() <= 48
+          && n.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+      })
+    {
+      if !events.iter().any(|e| e == name) && events.len() < 8 {
+        events.push(name.to_string());
+      }
+    }
+    if let Some(obj) = val.as_object() {
+      for k in obj.keys() {
+        if !keys.contains(k) && keys.len() < 12 {
+          keys.push(k.clone());
+        }
+      }
+    }
+  }
+  format!(
+    "langganan: {} baris; event langganan: {}; kunci langganan: {}",
+    lines.len(),
+    if events.is_empty() { "-".into() } else { events.join(", ") },
+    if keys.is_empty() { "-".into() } else { keys.join(", ") }
+  )
 }
 
 #[cfg(test)]

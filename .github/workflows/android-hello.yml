@@ -20,6 +20,12 @@ on:
 permissions:
   contents: write
 
+# Versi diturunkan dari rilis terakhir, jadi build cabang yang sama
+# harus antre: dua build serentak akan menghitung versi yang sama.
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   android:
     name: Android
@@ -99,31 +105,66 @@ jobs:
           workspaces: ./src-tauri -> target
       - run: npm ci
       - name: Set Android version code
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          # Versi menurut aturan Kakak: dua angka, angka tengah naik tiap
+          # rilis, sesudah x.9 langsung (x+1).0. Sumber kebenarannya tag
+          # rilis GitHub terakhir (scripts/next-release-version.mjs),
+          # bukan nomor run — skema lama 0.7.<run> membuat versi ikut
+          # melompat tiap CI gagal. Rerun commit yang rilisnya sudah
+          # terbit memakai versi yang sama.
+          latest_tag="-"
+          same_commit=""
+          if latest_json=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" 2>/dev/null); then
+            latest_tag=$(printf %s "$latest_json" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).tag_name||"-"))')
+            latest_target=$(printf %s "$latest_json" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).target_commitish||""))')
+            if [ "$latest_target" = "$GITHUB_SHA" ]; then
+              same_commit="sama-commit"
+            fi
+          fi
+          VERSION_NAME=$(node scripts/next-release-version.mjs "$latest_tag" $same_commit)
+          export VERSION_NAME
+          echo "Rilis terakhir: $latest_tag ${same_commit:+(commit sama)} -> versi build ini: $VERSION_NAME"
           node <<'NODE'
           const fs = require('fs');
           const runNumber = Number(process.env.GITHUB_RUN_NUMBER);
           const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+          // versionCode tetap skema lama supaya selalu naik, termasuk
+          // rerun: Android menolak update yang kodenya tidak lebih besar.
           const versionCode = 100000 + runNumber * 100 + runAttempt;
-          // versionName naik tiap run CI agar pembaruan dalam aplikasi
-          // mendeteksi rilis baru: 0.7.<run_number>, tag v0.7.<run_number>.
-          const versionName = `0.7.${runNumber}`;
+          const versionName = process.env.VERSION_NAME; // mis. 0.8
+          // Tauri dan npm menuntut semver tiga angka di konfigurasi;
+          // nolnya cuma urusan internal — APK, tag, latest.json, dan
+          // tampilan aplikasi semuanya dua angka.
+          const semver = `${versionName}.0`;
           const tauriPath = 'src-tauri/tauri.conf.json';
           const config = JSON.parse(fs.readFileSync(tauriPath, 'utf8'));
-          config.version = versionName;
+          config.version = semver;
           config.bundle.android.versionCode = versionCode;
           fs.writeFileSync(tauriPath, JSON.stringify(config, null, 2) + '\n');
           const pkgPath = 'package.json';
           const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-          pkg.version = versionName;
+          pkg.version = semver;
           fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
           fs.appendFileSync(
             process.env.GITHUB_ENV,
             `VERSION_NAME=${versionName}\nVERSION_CODE=${versionCode}\n`
           );
-          console.log(`Android versionName: ${versionName}, versionCode: ${versionCode}`);
+          console.log(`Android versionName: ${versionName} (semver internal ${semver}), versionCode: ${versionCode}`);
           NODE
       - run: npm run tauri -- android init --ci --skip-targets-install
+      - name: Version name dua angka di APK
+        run: |
+          set -euo pipefail
+          # Tauri menulis versionName dari semver tiga angka; yang
+          # dilihat Kakak di pengaturan Android harus 0.8, bukan 0.8.0.
+          gradle=src-tauri/gen/android/app/build.gradle.kts
+          grep -q 'versionName = ' "$gradle"
+          sed -i "s|versionName = .*|versionName = \"$VERSION_NAME\"|" "$gradle"
+          grep -n 'versionName = ' "$gradle"
+          grep -q "versionName = \"$VERSION_NAME\"" "$gradle"
       - name: Build test APK
         if: env.APK_VARIANT == 'debug'
         env:
@@ -208,7 +249,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          version_name="${VERSION_NAME:-0.7.${GITHUB_RUN_NUMBER}}"
+          version_name="${VERSION_NAME:?VERSION_NAME belum diset langkah versi}"
           version_code="${VERSION_CODE:-$((100000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))}"
           tag="v${version_name}"
           asset_name="ant-multi-ai-${version_name}-android-release.apk"

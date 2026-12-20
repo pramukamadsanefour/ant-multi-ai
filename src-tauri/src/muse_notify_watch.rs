@@ -8,13 +8,18 @@
 //! kemajuan yang belum final, duplikat jalur streaming, banjir pesan —
 //! hidup di sini supaya bisa diuji tanpa akun sungguhan.
 //!
-//! Catatan bentuk data: `/chat/history` belum pernah kami lihat skemanya
-//! secara utuh, jadi parser di bawah menerima variasi yang sudah dikenal
-//! kode streaming (`chat_events`/`messages`/`items`, `event`+`payload`,
-//! `display_text`/`content` string maupun larik bagian teks) dan mengabaikan
-//! entri yang tidak dikenalinya, bukan gagal.
+//! Catatan bentuk data: panel v0.7.13 di HP (20 Des 2026) membuktikan
+//! daemon membungkus jawaban `/chat/history` sebagai `{"ok":true,
+//! "result":...}` — semua akun menjawab "kunci akar: ok, result;
+//! 0 entri" karena parser lama hanya membuka `data`. Sekarang
+//! `protocol_muse::history_entries` membuka bungkus itu (dan bungkus
+//! lain yang dikenal, beberapa tingkat dalam), parser di bawah menerima
+//! variasi entri yang sudah dikenal kode streaming, dan bila entrinya
+//! tetap tidak ada yang dikenali sebagai pesan, sidik jari aktivitas
+//! dari id/stempel waktu/hitungan entrinya tetap bisa mengabarkan bahwa
+//! ada yang berubah — senyap total bukan lagi kemungkinan diam-diam.
 
-use crate::protocol_muse::history_entry_role;
+use crate::protocol_muse::{history_entries, history_entry_role};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -55,6 +60,15 @@ pub enum AgentActivity {
 pub struct HistorySnapshot {
   pub messages: Vec<HistoryMessage>,
   pub activity: Option<AgentActivity>,
+  /// Berapa entri mentah yang ditemukan di dalam bungkus respons,
+  /// terlepas dari berapa yang dikenali sebagai pesan.
+  pub entries_read: usize,
+  /// Sidik jari aktivitas: hash dari id, stempel waktu, nama event,
+  /// panjang teks, dan hitungan larik di respons — bukan isinya.
+  /// Berubah saat chat bergerak, jadi ia jadi sinyal cadangan bila
+  /// tidak satu pun entri dikenali sebagai pesan. `None` bila
+  /// responsnya benar-benar tidak membawa apa-apa yang stabil.
+  pub activity_signature: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +116,11 @@ pub enum NotifyEvent {
     last_text: String,
     last_has_media: bool,
   },
+  /// Riwayatnya berubah dan sudah mengendap, tapi tidak ada entri yang
+  /// dikenali sebagai pesan, jadi isinya tidak bisa dikutip. Ini
+  /// pengaman supaya perubahan skema server berikutnya mengabarkan
+  /// "ada aktivitas baru", bukan senyap seperti v0.7.13.
+  ActivityChanged,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +174,14 @@ pub struct AccountNotifyState {
   /// selesai saat terakhir terlihat — gelembung finalnya bisa baru masuk
   /// riwayat setelah streaming berakhir.
   rebaseline_next_check: bool,
+  /// Sidik jari aktivitas terakhir yang sudah dianggap keadaan dasar
+  /// (atau sudah dikabarkan), dan calon berikutnya beserta berapa kali
+  /// ia terlihat sama berturut-turut. Calon harus terlihat stabil
+  /// beberapa pemeriksaan dulu: pesan pengguna sendiri juga mengubah
+  /// sidik jari, dan mengabarkannya seketika sebagai aktivitas baru
+  /// cuma memantulkan ketikan pengguna.
+  activity_baseline: Option<String>,
+  activity_pending: Option<(String, u32)>,
 }
 
 impl AccountNotifyState {
@@ -320,6 +347,58 @@ impl AccountNotifyState {
       }
     }
 
+    // --- Sinyal cadangan -------------------------------------------------
+    // Hanya hidup bila tidak ada pesan yang dikenali. Begitu pesannya
+    // terbaca, jalur pesan di atas yang berkuasa dan sidik jari cuma
+    // mengikuti diam-diam, supaya ia tidak menembakkan kabar generik
+    // di samping kabar yang sebenarnya.
+    match &history.activity_signature {
+      // `silent` sengaja tidak dipakai di sini: ia tetap benar selama
+      // belum pernah ada pesan terbaca, dan itu persis keadaan yang
+      // sinyal ini ada untuknya.
+      Some(sig)
+        if history_usable
+          || ctx.viewing
+          || ctx.streaming_now
+          || ctx.streaming_since_last_check
+          || self.rebaseline_next_check =>
+      {
+        self.activity_baseline = Some(sig.clone());
+        self.activity_pending = None;
+      }
+      Some(sig) => match &self.activity_baseline {
+        None => {
+          // Pemeriksaan pertama yang membawa sidik jari: dasar senyap.
+          self.activity_baseline = Some(sig.clone());
+        }
+        Some(base) if base == sig => {
+          self.activity_pending = None;
+        }
+        Some(_) => {
+          let stable = match &mut self.activity_pending {
+            Some((pending, count)) if pending == sig => {
+              *count += 1;
+              *count
+            }
+            _ => {
+              self.activity_pending = Some((sig.clone(), 1));
+              1
+            }
+          };
+          // Tiga pemeriksaan sama berturut-turut (pemeriksaan cepat
+          // berjarak ±25 detik) berarti chat-nya sudah mengendap
+          // sesudah berubah. Persetujuan tertunda menahannya seperti
+          // kumpulan pesan, karena gilirannya belum selesai.
+          if stable >= 3 && approvals.is_empty() {
+            self.activity_baseline = Some(sig.clone());
+            self.activity_pending = None;
+            events.push(NotifyEvent::ActivityChanged);
+          }
+        }
+      },
+      None => {}
+    }
+
     // --- Persetujuan -----------------------------------------------------
     // Yang sudah ditampilkan jalur streaming dianggap sudah dinotif,
     // supaya tidak muncul lagi setelah pesan store-nya berubah status.
@@ -367,7 +446,7 @@ impl AccountNotifyState {
       .retain(|id| pending_ids.contains(id.as_str()));
 
     ObserveOutcome {
-      wants_quick_recheck: self.pending_batch.is_some(),
+      wants_quick_recheck: self.pending_batch.is_some() || self.activity_pending.is_some(),
       events,
     }
   }
@@ -375,23 +454,26 @@ impl AccountNotifyState {
 
 // --- Parsing riwayat -------------------------------------------------------
 
-fn history_entries(hist_val: &Value) -> Vec<&Value> {
-  let root = hist_val.get("data").unwrap_or(hist_val);
-  root
-    .get("chat_events")
-    .or_else(|| root.get("messages"))
-    .or_else(|| root.get("items"))
-    .or_else(|| root.get("events"))
-    .and_then(|v| v.as_array())
-    .or_else(|| hist_val.as_array())
-    .map(|arr| arr.iter().collect())
-    .unwrap_or_default()
+/// Wadah tempat satu entri menyimpan medannya: entrinya sendiri,
+/// `payload` (bentuk event streaming), dan `message` (bentuk
+/// transkrip), urut dari yang paling luar.
+fn entry_containers(entry: &Value) -> Vec<&Value> {
+  let mut out = vec![entry];
+  if let Some(payload) = entry.get("payload").filter(|v| v.is_object()) {
+    out.push(payload);
+    if let Some(m) = payload.get("message").filter(|v| v.is_object()) {
+      out.push(m);
+    }
+  }
+  if let Some(m) = entry.get("message").filter(|v| v.is_object()) {
+    out.push(m);
+  }
+  out
 }
 
 fn entry_text(entry: &Value) -> String {
-  let payload = entry.get("payload").unwrap_or(entry);
-  for container in [entry, payload] {
-    for key in ["display_text", "content", "text", "body", "markdown", "items", "parts"] {
+  for container in entry_containers(entry) {
+    for key in ["display_text", "content", "text", "body", "markdown", "items", "parts", "blocks"] {
       match container.get(key) {
         Some(Value::String(s)) if !s.trim().is_empty() => return s.trim().to_string(),
         Some(Value::Array(parts)) => {
@@ -399,8 +481,13 @@ fn entry_text(entry: &Value) -> String {
             .iter()
             .filter_map(|p| {
               let kind = p.get("type").and_then(|v| v.as_str()).unwrap_or("");
-              if kind.is_empty() || kind == "text" {
-                p.get("text").and_then(|v| v.as_str())
+              if let Some(plain) = p.as_str() {
+                Some(plain)
+              } else if kind.is_empty() || kind == "text" || kind == "markdown" {
+                p.get("text")
+                  .or_else(|| p.get("content"))
+                  .or_else(|| p.get("display_text"))
+                  .and_then(|v| v.as_str())
               } else {
                 None
               }
@@ -419,8 +506,7 @@ fn entry_text(entry: &Value) -> String {
 }
 
 fn entry_has_media(entry: &Value) -> bool {
-  let payload = entry.get("payload").unwrap_or(entry);
-  [entry, payload].iter().any(|container| {
+  entry_containers(entry).iter().any(|container| {
     ["resources", "images", "files", "attachments", "media"]
       .iter()
       .any(|key| {
@@ -433,9 +519,8 @@ fn entry_has_media(entry: &Value) -> bool {
 }
 
 fn entry_server_id(entry: &Value) -> Option<String> {
-  let payload = entry.get("payload").unwrap_or(entry);
   // `reply_to_message_id` sengaja tidak dipakai: itu id pesan lain.
-  for container in [entry, payload] {
+  for container in entry_containers(entry) {
     for key in ["message_id", "node_id", "id"] {
       if let Some(id) = container
         .get(key)
@@ -451,8 +536,7 @@ fn entry_server_id(entry: &Value) -> Option<String> {
 }
 
 fn entry_timestamp(entry: &Value) -> String {
-  let payload = entry.get("payload").unwrap_or(entry);
-  for container in [entry, payload] {
+  for container in entry_containers(entry) {
     for key in [
       "created_at",
       "createdAt",
@@ -472,8 +556,7 @@ fn entry_timestamp(entry: &Value) -> String {
 }
 
 fn is_subagent_entry(entry: &Value) -> bool {
-  let payload = entry.get("payload").unwrap_or(entry);
-  [entry, payload].iter().any(|container| {
+  entry_containers(entry).iter().any(|container| {
     ["stream_lane", "transcript_surface"].iter().any(|key| {
       container
         .get(key)
@@ -532,6 +615,116 @@ fn entry_activity(entry: &Value) -> Option<AgentActivity> {
   )
 }
 
+
+/// Urutan entri bisa menaik atau menurun tergantung endpoint-nya.
+/// Kalau stempel waktu / nomor urutnya jelas menurun, balik dulu —
+/// logika "pesan terakhir" dan "menunggu balasan" bergantung padanya.
+fn entry_order_key(entry: &Value) -> Option<String> {
+  for container in entry_containers(entry) {
+    for key in ["seq", "sequence", "index", "position", "revision", "message_revision"] {
+      if let Some(n) = container.get(key).and_then(|v| v.as_i64()) {
+        return Some(format!("n{n:020}"));
+      }
+    }
+  }
+  let ts = entry_timestamp(entry);
+  if ts.is_empty() {
+    None
+  } else if let Ok(n) = ts.parse::<i64>() {
+    Some(format!("t{n:020}"))
+  } else {
+    // ISO-8601 terurut benar sebagai string.
+    Some(format!("t{ts}"))
+  }
+}
+
+fn order_entries(mut entries: Vec<Value>) -> Vec<Value> {
+  let keys: Vec<Option<String>> = entries.iter().map(entry_order_key).collect();
+  let present: Vec<&String> = keys.iter().flatten().collect();
+  if present.len() >= 2 && present.len() * 2 >= entries.len() {
+    let descending = present.windows(2).filter(|w| w[0] > w[1]).count();
+    let ascending = present.windows(2).filter(|w| w[0] < w[1]).count();
+    if descending > ascending {
+      entries.reverse();
+    }
+  }
+  entries
+}
+
+/// Sidik jari aktivitas dari hal-hal yang stabil tapi bergerak bersama
+/// chat: id, stempel waktu, nama event, panjang teks tiap entri, plus
+/// hitungan larik dan angka hitungan/kursor di bungkusnya. Nilai yang
+/// gampang berubah sendiri (waktu server, masa berlaku) sengaja tidak
+/// ikut, dan isi pesan tidak pernah masuk selain panjangnya.
+fn activity_signature(hist_val: &Value, entries: &[Value]) -> Option<String> {
+  let mut parts: Vec<String> = Vec::new();
+  for entry in entries {
+    let name = entry
+      .get("event")
+      .or_else(|| entry.get("type"))
+      .or_else(|| entry.get("role"))
+      .and_then(|v| v.as_str())
+      .unwrap_or("");
+    parts.push(format!(
+      "{}|{}|{}|{}|{}",
+      entry_server_id(entry).unwrap_or_default(),
+      entry_timestamp(entry),
+      name,
+      entry_text(entry).chars().count(),
+      entry_has_media(entry)
+    ));
+  }
+  fn walk(val: &Value, path: &str, depth: usize, parts: &mut Vec<String>) {
+    if depth > 3 {
+      return;
+    }
+    if let Some(obj) = val.as_object() {
+      for (k, v) in obj {
+        let here = format!("{path}.{k}");
+        match v {
+          Value::Array(arr) => parts.push(format!("{here}=[{}]", arr.len())),
+          Value::Number(n)
+            if ["count", "total", "seq", "sequence", "revision", "version", "last", "cursor"]
+              .iter()
+              .any(|w| k.to_ascii_lowercase().contains(w)) =>
+          {
+            parts.push(format!("{here}={n}"))
+          }
+          Value::String(t)
+            if ["cursor", "last_", "latest", "revision"]
+              .iter()
+              .any(|w| k.to_ascii_lowercase().contains(w))
+              && t.len() <= 128 =>
+          {
+            parts.push(format!("{here}={t}"))
+          }
+          Value::Object(_) => walk(v, &here, depth + 1, parts),
+          _ => {}
+        }
+      }
+    }
+  }
+  let mut envelope_parts: Vec<String> = Vec::new();
+  walk(hist_val, "", 0, &mut envelope_parts);
+  envelope_parts.sort();
+  parts.extend(envelope_parts);
+  if parts.is_empty() || (entries.is_empty() && parts.iter().all(|p| p.ends_with("=[0]"))) {
+    return None;
+  }
+  let mut hasher = Sha256::new();
+  for part in &parts {
+    hasher.update(part.as_bytes());
+    hasher.update(b"\n");
+  }
+  Some(
+    hasher
+      .finalize()
+      .iter()
+      .map(|b| format!("{b:02x}"))
+      .collect::<String>(),
+  )
+}
+
 /// Ubah respons `/chat/history` jadi pesan pengguna/asisten berurutan.
 ///
 /// Kunci dedupe memakai id server bila ada. Tanpa id, sidik jari SHA-256
@@ -545,7 +738,10 @@ pub fn parse_history_snapshot(hist_val: &Value) -> HistorySnapshot {
   let mut messages = Vec::new();
   let mut activity = None;
   let mut fingerprint_counts: HashMap<String, usize> = HashMap::new();
-  for entry in history_entries(hist_val) {
+  let entries = order_entries(history_entries(hist_val));
+  let entries_read = entries.len();
+  let signature = activity_signature(hist_val, &entries);
+  for entry in &entries {
     if let Some(found) = entry_activity(entry) {
       activity = Some(found);
       continue;
@@ -596,42 +792,108 @@ pub fn parse_history_snapshot(hist_val: &Value) -> HistorySnapshot {
       has_media,
     });
   }
-  HistorySnapshot { messages, activity }
+  HistorySnapshot {
+    messages,
+    activity,
+    entries_read,
+    activity_signature: signature,
+  }
 }
 
-/// Ringkasan bentuk respons riwayat untuk panel diagnosis: hanya nama
-/// kunci, nama event, dan hitungan — tidak pernah isi pesan, cookie,
-/// atau token. Inilah yang membuat parser yang meleset kelihatan dari
-/// tangkapan layar, bukan senyap.
+/// Ringkasan bentuk respons riwayat untuk panel diagnosis, beberapa
+/// tingkat dalam: hanya nama kunci, tipe, panjang larik, dan nama
+/// event — tidak pernah isi pesan, cookie, atau token. Versi lama cuma
+/// melaporkan kunci akar, dan itu tidak cukup: "ok, result; 0 entri"
+/// tidak memberi tahu apa isi `result`. Sekarang satu tangkapan layar
+/// menunjukkan jalurnya persis, mis. `result: objek{chat_events,
+/// cursor}; result.chat_events: larik[30]`.
 pub fn history_shape_summary(hist_val: &Value) -> String {
-  let root = hist_val.get("data").unwrap_or(hist_val);
-  let root_keys: Vec<String> = root
-    .as_object()
-    .map(|o| o.keys().take(12).cloned().collect())
-    .unwrap_or_else(|| vec![if hist_val.is_array() { "[larik]".into() } else { "[bukan objek]".into() }]);
+  fn type_name(v: &Value) -> String {
+    match v {
+      Value::Null => "kosong".into(),
+      Value::Bool(_) => "bool".into(),
+      Value::Number(_) => "angka".into(),
+      Value::String(t) => format!("teks[{}]", t.chars().count()),
+      Value::Array(a) => format!("larik[{}]", a.len()),
+      Value::Object(_) => "objek".into(),
+    }
+  }
+  fn safe_name(v: Option<&Value>) -> Option<String> {
+    v.and_then(|v| v.as_str())
+      .filter(|n| {
+        !n.is_empty()
+          && n.len() <= 48
+          && n.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+      })
+      .map(ToString::to_string)
+  }
+  // Jalur bungkusnya: turun lewat objek/larik bernama, berhenti di
+  // larik entri (isinya diringkas terpisah di bawah).
+  let mut paths: Vec<String> = Vec::new();
+  fn walk(val: &Value, path: &str, depth: usize, paths: &mut Vec<String>) {
+    if depth > 3 || paths.len() >= 14 {
+      return;
+    }
+    match val {
+      Value::Object(obj) => {
+        let keys: Vec<String> = obj
+          .iter()
+          .take(10)
+          .map(|(k, v)| format!("{k}:{}", type_name(v)))
+          .collect();
+        paths.push(format!("{path}: objek{{{}}}", keys.join(", ")));
+        for (k, v) in obj.iter().take(10) {
+          if v.is_object() || v.is_array() {
+            walk(v, &format!("{path}.{k}"), depth + 1, paths);
+          }
+        }
+      }
+      Value::Array(arr) => {
+        paths.push(format!("{path}: larik[{}]", arr.len()));
+      }
+      _ => {}
+    }
+  }
+  walk(hist_val, "akar", 0, &mut paths);
   let entries = history_entries(hist_val);
   let mut events: Vec<String> = Vec::new();
   let mut entry_keys: Vec<String> = Vec::new();
   for entry in entries.iter().take(40) {
-    let name = entry.get("event").or_else(|| entry.get("type")).or_else(|| entry.get("role"))
-      .and_then(|v| v.as_str()).unwrap_or("?").chars().take(40).collect::<String>();
-    if !events.contains(&name) && events.len() < 10 { events.push(name); }
-    if let Some(obj) = entry.as_object() {
-      for k in obj.keys() {
-        if !entry_keys.contains(k) && entry_keys.len() < 14 { entry_keys.push(k.clone()); }
-      }
+    let name = safe_name(
+      entry
+        .get("event")
+        .or_else(|| entry.get("type"))
+        .or_else(|| entry.get("role")),
+    )
+    .unwrap_or_else(|| "?".into());
+    if !events.contains(&name) && events.len() < 10 {
+      events.push(name);
     }
-    if let Some(obj) = entry.get("payload").and_then(|v| v.as_object()) {
-      for k in obj.keys() {
-        let k = format!("payload.{k}");
-        if !entry_keys.contains(&k) && entry_keys.len() < 20 { entry_keys.push(k); }
+    for (prefix, container) in [
+      ("", Some(entry)),
+      ("payload.", entry.get("payload")),
+      ("message.", entry.get("message")),
+    ] {
+      if let Some(obj) = container.and_then(|v| v.as_object()) {
+        for (k, v) in obj {
+          let label = format!("{prefix}{k}:{}", type_name(v));
+          if !entry_keys.iter().any(|e| e.split(':').next() == label.split(':').next())
+            && entry_keys.len() < 22
+          {
+            entry_keys.push(label);
+          }
+        }
       }
     }
   }
-  format!("kunci akar: {}; {} entri; event: {}; kunci entri: {}",
-    root_keys.join(", "), entries.len(),
+  format!(
+    "{}; {} entri; event: {}; kunci entri: {}",
+    if paths.is_empty() { "akar: bukan objek".into() } else { paths.join("; ") },
+    entries.len(),
     if events.is_empty() { "-".into() } else { events.join(", ") },
-    if entry_keys.is_empty() { "-".into() } else { entry_keys.join(", ") })
+    if entry_keys.is_empty() { "-".into() } else { entry_keys.join(", ") }
+  )
 }
 
 #[cfg(test)]
@@ -660,6 +922,7 @@ mod tests {
     HistorySnapshot {
       messages,
       activity: None,
+      ..Default::default()
     }
   }
 
@@ -992,6 +1255,7 @@ mod tests {
     let idle = HistorySnapshot {
       messages: vec![user("u1", "hai"), bot("a1", "halo")],
       activity: Some(AgentActivity::Idle),
+      ..Default::default()
     };
     let out = state.observe(&idle, &[], &ctx());
     assert!(matches!(
@@ -1005,6 +1269,7 @@ mod tests {
     let working = HistorySnapshot {
       messages: vec![user("u1", "hai"), bot("a1", "sebentar ya")],
       activity: Some(AgentActivity::Working),
+      ..Default::default()
     };
     assert!(state.observe(&working, &[], &ctx()).events.is_empty());
     assert!(state.observe(&working, &[], &ctx()).events.is_empty());
@@ -1077,6 +1342,7 @@ mod tests {
     let working = HistorySnapshot {
       messages: vec![user("u1", "hai"), bot("a1", "beres")],
       activity: Some(AgentActivity::Working),
+      ..Default::default()
     };
     // Status lama tanpa idle: ditunda beberapa pemeriksaan senyap,
     // lalu tetap dikabarkan, bukan senyap selamanya.
@@ -1117,5 +1383,76 @@ mod tests {
     let shape = history_shape_summary(&val);
     assert!(shape.contains("2 entri"));
     assert!(!shape.contains("rahasia"), "panel diagnosis tidak boleh memuat isi pesan: {shape}");
+  }
+
+  #[test]
+  fn parser_opens_the_ok_result_envelope_proven_on_the_phone() {
+    // Persis bungkus yang dilaporkan panel v0.7.13 untuk semua akun:
+    // akar {ok, result}. Parser lama hanya membuka `data`, jadi ini
+    // terbaca 0 entri walau riwayatnya ada.
+    let val = serde_json::json!({"ok": true, "result": {"chat_events": [
+      {"event":"message.user","payload":{"node_id":"u1","content":"buatkan flyer"}},
+      {"event":"message.assistant","payload":{"message_id":"a1","display_text":"Flyernya jadi"}}
+    ], "cursor": "abc"}});
+    let snap = parse_history_snapshot(&val);
+    assert_eq!(snap.entries_read, 2);
+    assert_eq!(snap.messages.len(), 2);
+    assert_eq!(snap.messages[1].key, "id:a1");
+    let shape = history_shape_summary(&val);
+    assert!(shape.contains("akar.result.chat_events: larik[2]"), "{shape}");
+    assert!(shape.contains("2 entri"), "{shape}");
+    assert!(!shape.contains("flyer"), "panel tidak boleh memuat isi: {shape}");
+
+    // Variasi bungkus lain yang sama-sama masuk akal untuk daemon ini.
+    for variant in [
+      serde_json::json!({"ok":true,"result":[
+        {"role":"user","content":"hai"},{"role":"assistant","id":"a1","content":"halo"}]}),
+      serde_json::json!({"ok":true,"result":{"data":{"messages":[
+        {"role":"user","content":"hai"},{"role":"assistant","id":"a1","content":"halo"}]}}}),
+      serde_json::json!({"ok":true,"result":{"history":{"events":[
+        {"role":"user","content":"hai"},{"role":"assistant","id":"a1","content":"halo"}]}}}),
+      serde_json::json!({"ok":true,"result":{"transcript":{"messages":[
+        {"type":"message","message":{"role":"user","content":[{"type":"text","text":"hai"}]}},
+        {"type":"message","id":"a1","message":{"role":"assistant",
+          "content":[{"type":"tool_call","text":"internal"},{"type":"text","text":"halo"}]}}]}}}),
+    ] {
+      let snap = parse_history_snapshot(&variant);
+      assert_eq!(snap.messages.len(), 2, "varian tidak terbaca: {variant}");
+      assert_eq!(snap.messages[0].role, HistoryRole::User);
+      assert_eq!(snap.messages[1].text, "halo");
+    }
+  }
+
+  #[test]
+  fn newest_first_history_is_put_back_in_order() {
+    let val = serde_json::json!({"ok":true,"result":{"chat_events":[
+      {"event":"message.assistant","payload":{"message_id":"a1","display_text":"beres","created_at":"2026-12-20T13:02:00Z"}},
+      {"event":"message.user","payload":{"node_id":"u1","content":"kerjakan","created_at":"2026-12-20T13:01:00Z"}}
+    ]}});
+    let snap = parse_history_snapshot(&val);
+    assert_eq!(snap.messages[0].role, HistoryRole::User);
+    assert_eq!(snap.messages[1].role, HistoryRole::Assistant);
+  }
+
+  #[test]
+  fn unrecognised_entries_still_report_settled_activity() {
+    // Skema masa depan yang tidak dikenal sama sekali: tidak ada pesan
+    // terbaca, tapi chat-nya bergerak. Kabarnya generik dan hanya
+    // sesudah mengendap, bukan senyap dan bukan pantulan ketikan.
+    let before = serde_json::json!({"ok":true,"result":{"chat_events":[
+      {"weird":"x","id":"e1","created_at":"2026-12-20T13:00:00Z"}]}});
+    let after = serde_json::json!({"ok":true,"result":{"chat_events":[
+      {"weird":"x","id":"e1","created_at":"2026-12-20T13:00:00Z"},
+      {"weird":"y","id":"e2","created_at":"2026-12-20T13:04:00Z"}]}});
+    let mut state = AccountNotifyState::new();
+    assert!(state.observe(&parse_history_snapshot(&before), &[], &ctx()).events.is_empty());
+    let mut fired = 0;
+    for _ in 0..5 {
+      let out = state.observe(&parse_history_snapshot(&after), &[], &ctx());
+      fired += out.events.iter().filter(|e| matches!(e, NotifyEvent::ActivityChanged)).count();
+    }
+    assert_eq!(fired, 1, "sekali sesudah mengendap, tidak berulang");
+    // Keadaan yang sama terus tidak mengabarkan apa-apa lagi.
+    assert!(state.observe(&parse_history_snapshot(&after), &[], &ctx()).events.is_empty());
   }
 }

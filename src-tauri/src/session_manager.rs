@@ -6880,14 +6880,24 @@ impl SessionManager {
             watch.status.messages_read = history.messages.len();
             watch.status.pending_approvals = snapshot.pending_approvals.len();
             if let Some(raw) = &snapshot.history {
-              watch.status.shape = history_shape_summary(raw);
+              watch.status.shape =
+                format!("{} | {}", history_shape_summary(raw), snapshot.subscribe_shape);
+            } else {
+              watch.status.shape = snapshot.subscribe_shape.clone();
             }
             if partial.is_empty() {
               watch.status.result = "ok".to_string();
               watch.status.detail = if history.messages.is_empty() {
-                "terhubung, tapi tidak ada pesan yang dikenali dari riwayatnya — bentuk responsnya di bawah".to_string()
+                format!(
+                  "terhubung; {} entri riwayat ditemukan, tapi tidak ada yang dikenali sebagai pesan — kabar aktivitas tetap jalan, bentuk responsnya di bawah",
+                  history.entries_read
+                )
               } else {
-                format!("terhubung; {} pesan terbaca", history.messages.len())
+                format!(
+                  "terhubung; {} pesan terbaca dari {} entri riwayat",
+                  history.messages.len(),
+                  history.entries_read
+                )
               };
             } else {
               watch.status.result = "sebagian".to_string();
@@ -6999,6 +7009,10 @@ impl SessionManager {
                   }
                 }
               }
+              NotifyEvent::ActivityChanged => match language {
+                1 => "There is new activity in this chat".to_string(),
+                _ => "Ada aktivitas baru di chat ini".to_string(),
+              },
             };
             mgr
               .notify_ai_reply(

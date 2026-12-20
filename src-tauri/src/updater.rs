@@ -162,6 +162,19 @@ fn is_newer_version(current: &str, latest: &str) -> bool {
   c.is_prerelease && !l.is_prerelease
 }
 
+/// Versi yang dilihat pengguna dua angka (0.8, 1.0); Tauri menuntut
+/// semver tiga angka di konfigurasi, jadi nol terakhirnya dipangkas
+/// saat ditampilkan. Perbandingan di atas tidak peduli: segmen yang
+/// hilang dihitung nol, jadi 0.8 dan 0.8.0 setara, 0.7.13 < 0.8,
+/// dan 0.9 < 1.0.
+fn display_version(raw: &str) -> String {
+  let clean = clean_version(raw);
+  match clean.strip_suffix(".0") {
+    Some(two) if two.split('.').count() == 2 => two.to_string(),
+    _ => clean.to_string(),
+  }
+}
+
 fn is_allowed_github_host(host: &str) -> bool {
   let lower = host.to_ascii_lowercase();
   lower == "github.com"
@@ -328,7 +341,7 @@ async fn fetch_text_with_status(
 }
 
 pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, String> {
-  let current_version = app.package_info().version.to_string();
+  let current_version = display_version(&app.package_info().version.to_string());
   // Pengaman: jangan pernah memeriksa ke repo pembuat asli.
   if LATEST_MANIFEST_URL.is_empty() {
     return Ok(UpdateCheckResult {
@@ -357,7 +370,7 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
       return Ok(UpdateCheckResult {
         current_version,
         latest_version: if latest_version.is_empty() {
-          app.package_info().version.to_string()
+          display_version(&app.package_info().version.to_string())
         } else {
           latest_version
         },
@@ -847,7 +860,7 @@ pub async fn download_and_install_update(
 ) -> Result<InstallUpdateOutcome, String> {
   let validated_url = validate_download_url(&req.download_url)?;
   let _guard = UpdateLockGuard::try_acquire()?;
-  let current_version = app.package_info().version.to_string();
+  let current_version = display_version(&app.package_info().version.to_string());
   let user_agent = format!("ant-multi-ai/{current_version}");
   let fallback_name = default_filename_for_platform(&req.version, validated_url.as_str());
   let filename = sanitize_filename(req.filename.as_deref(), &fallback_name);
@@ -1136,4 +1149,25 @@ pub async fn fetch_community_qr(force: bool) -> Result<CommunityQrInfo, String> 
   let mut guard = cache_lock.lock().await;
   *guard = Some((std::time::Instant::now(), info.clone()));
   Ok(info)
+}
+
+#[cfg(test)]
+mod version_tests {
+  use super::*;
+
+  #[test]
+  fn kakak_version_ordering() {
+    // Aturan Kakak: angka tengah naik tiap rilis, sesudah x.9 langsung
+    // (x+1).0 — tidak ada x.10. Perbandingannya per segmen angka,
+    // bukan string, jadi lompatan itu tetap terbaca lebih baru.
+    assert!(is_newer_version("0.7.13", "0.8"));
+    assert!(is_newer_version("0.8", "0.9"));
+    assert!(is_newer_version("0.9", "1.0"));
+    assert!(is_newer_version("1.9", "2.0"));
+    assert!(!is_newer_version("0.8.0", "0.8"));
+    assert!(!is_newer_version("1.0", "0.9"));
+    assert_eq!(display_version("0.8.0"), "0.8");
+    assert_eq!(display_version("1.0.0"), "1.0");
+    assert_eq!(display_version("0.7.13"), "0.7.13");
+  }
 }

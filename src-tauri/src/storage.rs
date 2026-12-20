@@ -570,6 +570,10 @@ pub struct AppSettings {
   pub reply_sound_custom_data_url: Option<String>,
   #[serde(default)]
   pub notify_only_when_background: bool,
+  /// Pemantau berkala tiap akun Muse (mobile). Data lama tanpa field ini
+  /// terbaca menyala, sama seperti notifikasi balasan di atasnya.
+  #[serde(default = "default_true")]
+  pub muse_account_notifications_enabled: bool,
   #[serde(default)]
   pub ai_note_access_enabled: bool,
   #[serde(default)]
@@ -610,6 +614,7 @@ impl Default for AppSettings {
       reply_sound_custom_name: None,
       reply_sound_custom_data_url: None,
       notify_only_when_background: false,
+      muse_account_notifications_enabled: true,
       ai_note_access_enabled: false,
       relay_proxy: RelayProxyConfig::default(),
       webdav: WebDavConfig::default(),
@@ -1804,6 +1809,13 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       .and_then(|v| v.as_bool())
     {
       settings.notify_only_when_background = bg_only;
+    }
+    if let Some(per_account) = settings_obj
+      .get("museAccountNotificationsEnabled")
+      .or_else(|| settings_obj.get("muse_account_notifications_enabled"))
+      .and_then(|v| v.as_bool())
+    {
+      settings.muse_account_notifications_enabled = per_account;
     }
     if let Some(ai_notes) = settings_obj
       .get("aiNoteAccessEnabled")
@@ -3390,6 +3402,8 @@ mod tests {
     assert!(migrated.settings.reply_sound_custom_name.is_none());
     assert!(migrated.settings.reply_sound_custom_data_url.is_none());
     assert!(!migrated.settings.notify_only_when_background);
+    // Data lama belum mengenal pemantau tiap akun: harus terbaca menyala.
+    assert!(migrated.settings.muse_account_notifications_enabled);
 
     let custom = json!({
       "version": 2,
@@ -3402,7 +3416,8 @@ mod tests {
         "replySoundVolume": 95,
         "replySoundCustomName": "ding.wav",
         "replySoundCustomDataUrl": "data:audio/wav;base64,AAAA",
-        "notifyOnlyWhenBackground": true
+        "notifyOnlyWhenBackground": true,
+        "museAccountNotificationsEnabled": false
       }
     });
     let (migrated_custom, _) = migrate_from_value(custom).expect("migrate custom notification settings");
@@ -3417,6 +3432,7 @@ mod tests {
       Some("data:audio/wav;base64,AAAA")
     );
     assert!(migrated_custom.settings.notify_only_when_background);
+    assert!(!migrated_custom.settings.muse_account_notifications_enabled);
 
     let invalid_preset = json!({
       "version": 2,

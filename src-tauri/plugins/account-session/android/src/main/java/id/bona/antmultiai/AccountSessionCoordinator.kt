@@ -323,4 +323,23 @@ object AccountSessionCoordinator {
         }
         ch.send(obj)
     }
+    /**
+     * Activity WebView masuk/keluar foreground. Sengaja tidak memeriksa
+     * isCurrent: saat Activity ditutup atau akunnya baru saja diganti,
+     * event "sudah tidak di depan" untuk spec lama justru yang paling
+     * perlu sampai, dan sisi Rust yang memutuskan apakah event itu masih
+     * relevan.
+     */
+    fun emitActivityVisibility(spec: AndroidAccountSessionSpec, foreground: Boolean) {
+        val ch = synchronized(lock) { eventChannel } ?: return
+        val obj = JSObject().apply {
+            put("kind", "activityVisibility")
+            put("providerId", spec.providerId)
+            put("uuid", spec.uuid)
+            put("switchSeq", spec.switchSeq)
+            put("viewInstanceId", spec.viewInstanceId)
+            put("foreground", foreground)
+        }
+        ch.send(obj)
+    }
 }

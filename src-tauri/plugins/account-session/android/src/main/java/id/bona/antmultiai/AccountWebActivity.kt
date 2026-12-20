@@ -96,6 +96,7 @@ class AccountWebActivity : AppCompatActivity() {
     private var mainInputEnabled: Boolean = false
     private var popupInputEnabled: Boolean = false
     private var closingFromManager: Boolean = false
+    private var activityResumed: Boolean = false
     private var capturedIdentityHint: String? = null
     private var pendingFilePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
@@ -1141,15 +1142,23 @@ class AccountWebActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
         mainWebView?.onResume()
         popupWebView?.onResume()
         if (mainInputEnabled) currentSpec?.let(::startIdentityProbeLoop)
+        // Chat ini sekarang di depan mata pengguna: pemantau notifikasi
+        // tidak perlu mengabari apa yang sedang ia lihat.
+        currentSpec?.let { AccountSessionCoordinator.emitActivityVisibility(it, true) }
     }
 
     override fun onPause() {
+        activityResumed = false
         stopIdentityProbeLoop()
         mainWebView?.onPause()
         popupWebView?.onPause()
+        // Termasuk saat pengguna pulang ke layar utama dengan Activity
+        // ini masih terbuka — justru saat itu notifikasi dibutuhkan.
+        currentSpec?.let { AccountSessionCoordinator.emitActivityVisibility(it, false) }
         super.onPause()
     }
 
@@ -1452,6 +1461,9 @@ class AccountWebActivity : AppCompatActivity() {
         if (!spec.proxyUrl.isNullOrBlank()) RecentAccountPages.discardAll()
 
         currentSpec = spec
+        if (activityResumed) {
+            AccountSessionCoordinator.emitActivityVisibility(spec, true)
+        }
         activeSessionGeneration.incrementAndGet()
         mainInputEnabled = false
         backBtn.text = AccountSessionLanguage.text("← 账号", "← Accounts", "← Akun")
@@ -2136,6 +2148,10 @@ class AccountWebActivity : AppCompatActivity() {
         cancelAllBlobTransfers()
         mainWebView = null
         currentSpec = null
+        // Semua jalur keluar melewati sini, termasuk tutup dari manager
+        // yang tidak mengirim activityClosed. Tanpa ini penanda
+        // "sedang dilihat" bisa nyangkut dan membungkam akun itu selamanya.
+        if (spec != null) AccountSessionCoordinator.emitActivityVisibility(spec, false)
         committedAuthority = null
         stopIdentityProbeLoop()
         cancelPendingFileChooser()

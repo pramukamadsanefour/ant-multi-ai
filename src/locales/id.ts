@@ -142,6 +142,8 @@ export const indonesian = {
   "内置 4 套通知音效，也可上传 MP3 / WAV / M4A / OGG 自定义音频（2MB 以内）。": "Ada 4 efek suara notifikasi bawaan; kamu juga bisa mengunggah audio kustom MP3 / WAV / M4A / OGG (maksimal 2MB).",
   "仅窗口后台或非当前会话时提醒": "Ingatkan hanya saat jendela di latar atau bukan percakapan saat ini",
   "覆盖协议直聊与群聊 AI 回复，可随时关闭通知或声音；网页模式不触发。": "Berlaku untuk balasan AI di chat langsung protokol dan grup; notifikasi atau suara bisa dimatikan kapan saja, mode web tidak memicunya.",
+  "每个 Muse 账号的通知": "Notifikasi tiap akun Muse",
+  "应用进程存活期间，每分钟左右逐个检查已登录的 Muse 账号：任务完成、需要你确认、或有新消息时通知你，包括网页模式里没有打开的账号。检查是定时的，所以通知可能晚一到两分钟；如果系统省电杀掉了应用进程，检查也会停。正在看的聊天不会重复提醒。": "Selama proses aplikasi masih hidup, tiap akun Muse yang sudah masuk diperiksa bergiliran sekitar semenit sekali. Anda dikabari saat tugas selesai, saat perlu konfirmasi, dan saat ada pesan baru — termasuk akun mode web yang sedang tidak dibuka. Karena pemeriksaannya berkala, kabar bisa telat satu-dua menit, dan kalau penghemat baterai membunuh proses aplikasinya, pemeriksaan ikut berhenti. Chat yang sedang Anda lihat tidak akan dikabari ulang.",
   // S06/pengaturan-shell
   "应用设置": "Pengaturan aplikasi",
   "取消": "Batal",

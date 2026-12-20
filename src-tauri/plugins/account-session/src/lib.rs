@@ -113,6 +113,18 @@ pub enum MobileSessionEvent {
     switch_seq: u64,
     view_instance_id: u64,
   },
+  /// Activity WebView akun masuk/keluar foreground. `foreground: true`
+  /// hanya saat Activity resumed — Activity terbuka tapi aplikasi di
+  /// latar belakang mengirim `false`, dan bedanya menentukan apakah
+  /// pemantau notifikasi boleh mengganggu pengguna.
+  #[serde(rename_all = "camelCase")]
+  ActivityVisibility {
+    provider_id: String,
+    uuid: String,
+    switch_seq: u64,
+    view_instance_id: u64,
+    foreground: bool,
+  },
 }
 
 #[cfg(mobile)]

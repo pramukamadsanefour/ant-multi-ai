@@ -7,6 +7,8 @@ mod group_transport;
 mod im_channel;
 #[cfg(desktop)]
 mod mcp_bridge;
+#[cfg_attr(desktop, allow(dead_code))]
+mod muse_notify_watch;
 mod note_agent;
 mod platform;
 mod protocol_client;
@@ -1272,6 +1274,7 @@ async fn update_app_settings(
   reply_sound_custom_data_url: Option<String>,
   clear_reply_sound_custom: Option<bool>,
   notify_only_when_background: Option<bool>,
+  muse_account_notifications_enabled: Option<bool>,
   download_directory: Option<String>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
@@ -1297,6 +1300,7 @@ async fn update_app_settings(
       reply_sound_custom_data_url,
       clear_reply_sound_custom,
       notify_only_when_background,
+      muse_account_notifications_enabled,
       download_directory,
     )
     .await

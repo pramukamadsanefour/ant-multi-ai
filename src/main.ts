@@ -364,6 +364,7 @@ type ModalMode =
       replySoundCustomDataUrl: string | null;
       clearReplySoundCustom: boolean;
       notifyOnlyWhenBackground: boolean;
+      museAccountNotificationsEnabled: boolean;
       bridgeEnabled: boolean;
       bridgePort: number;
       bridgeMaxSteps: number;
@@ -6459,7 +6460,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <span class="setting-label">${tHtml("仅窗口后台或非当前会话时提醒")}</span>
           <input id="modal-notify-background-only-checkbox" class="setting-checkbox" type="checkbox" ${modal.notifyOnlyWhenBackground ? "checked" : ""} ${saving ? "disabled" : ""} />
         </label>
-        <div class="modal-hint">${tHtml("覆盖协议直聊与群聊 AI 回复，可随时关闭通知或声音；网页模式不触发。")}</div>
+        ${isMobile ? `
+        <label class="setting-row" for="modal-muse-account-notifications-checkbox">
+          <span class="setting-label">${tHtml("每个 Muse 账号的通知")}</span>
+          <input id="modal-muse-account-notifications-checkbox" class="setting-checkbox" type="checkbox" ${modal.museAccountNotificationsEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
+        </label>
+        <div class="modal-hint">${tHtml("应用进程存活期间，每分钟左右逐个检查已登录的 Muse 账号：任务完成、需要你确认、或有新消息时通知你，包括网页模式里没有打开的账号。检查是定时的，所以通知可能晚一到两分钟；如果系统省电杀掉了应用进程，检查也会停。正在看的聊天不会重复提醒。")}</div>
+        ` : `<div class="modal-hint">${tHtml("覆盖协议直聊与群聊 AI 回复，可随时关闭通知或声音；网页模式不触发。")}</div>`}
       </div>
     `;
 
@@ -14538,6 +14545,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       replySoundCustomDataUrl: state.settings.replySoundCustomDataUrl ?? null,
       clearReplySoundCustom: false,
       notifyOnlyWhenBackground: Boolean(state.settings.notifyOnlyWhenBackground),
+      museAccountNotificationsEnabled: state.settings.museAccountNotificationsEnabled ?? true,
       bridgeEnabled: Boolean(bridgeCfg?.enabled),
       bridgePort: bridgeCfg?.port && bridgeCfg.port >= 1024 ? bridgeCfg.port : 17865,
       bridgeMaxSteps: bridgeCfg?.maxAgentSteps && bridgeCfg.maxAgentSteps >= 1 ? bridgeCfg.maxAgentSteps : 12,
@@ -17966,6 +17974,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.notifyOnlyWhenBackground = (ev.currentTarget as HTMLInputElement).checked;
     }
   });
+  document.querySelector<HTMLInputElement>("#modal-muse-account-notifications-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.museAccountNotificationsEnabled = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
   document.querySelector("#modal-test-notify-btn")?.addEventListener("click", async () => {
     const currentModal = modal;
     if (currentModal.kind !== "settings" || currentModal.saving) return;
@@ -19454,6 +19467,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             : currentModal.replySoundCustomDataUrl,
           clearReplySoundCustom: currentModal.clearReplySoundCustom,
           notifyOnlyWhenBackground: currentModal.notifyOnlyWhenBackground,
+          museAccountNotificationsEnabled: currentModal.museAccountNotificationsEnabled,
           downloadDirectory: !isMobilePlatform(state.platform) &&
             currentModal.downloadDirectory !== (snapshot?.settings.downloadDirectory ?? "")
             ? currentModal.downloadDirectory

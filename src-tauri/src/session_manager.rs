@@ -11,7 +11,7 @@ use crate::site_adapters::SiteAdapterConfig;
 use crate::site_adapters::{self, SiteAdaptersSnapshot};
 use crate::storage::GroupChatMessage;
 use crate::storage::GroupThreadBinding;
-#[cfg(desktop)]
+#[cfg(any(desktop, test))]
 use crate::storage::DirectApprovalOption;
 use crate::storage::{
   base_account_key, cue_role_uid_from_key, detect_conflicts, format_cue_role_uuid,
@@ -5961,6 +5961,8 @@ pub struct SessionManager {
   notification_seq: std::sync::atomic::AtomicI32,
   notification_targets: std::sync::Mutex<HashMap<i32, NotificationClickTarget>>,
   alerted_account_states: std::sync::Mutex<HashSet<(AccountKey, String)>>,
+  /// Akun yang Activity WebView mobile-nya sedang resumed (Android).
+  mobile_foreground_account: std::sync::Mutex<Option<AccountKey>>,
   store_mutation_version: AtomicU64,
   last_pushed_mutation_version: AtomicU64,
   auth_sync_push_seq: AtomicU64,
@@ -6069,6 +6071,7 @@ impl SessionManager {
       notification_seq: std::sync::atomic::AtomicI32::new(100),
       notification_targets: std::sync::Mutex::new(HashMap::new()),
       alerted_account_states: std::sync::Mutex::new(HashSet::new()),
+      mobile_foreground_account: std::sync::Mutex::new(None),
       store_mutation_version: AtomicU64::new(0),
       last_pushed_mutation_version: AtomicU64::new(0),
       auth_sync_push_seq: AtomicU64::new(0),
@@ -6456,6 +6459,368 @@ impl SessionManager {
         }
 
         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+      }
+    });
+  }
+
+  /// Akun yang Activity WebView-nya sedang resumed, alias chat yang
+  /// benar-benar di depan mata pengguna. Hanya Android yang mengisinya;
+  /// Activity terbuka tapi aplikasi di latar belakang tidak dihitung,
+  /// karena justru itu kasus yang harus dinotif.
+  #[cfg_attr(desktop, allow(dead_code))]
+  fn mobile_foreground_account(&self) -> Option<AccountKey> {
+    self
+      .mobile_foreground_account
+      .lock()
+      .ok()
+      .and_then(|slot| slot.clone())
+  }
+
+  /// Isi notifikasi persetujuan. Ringkasan dari server dipakai apa adanya,
+  /// kecuali ringkasan bawaan berbahasa Mandarin dari
+  /// `build_muse_approval_request`, yang tidak boleh tampil untuk id/en.
+  fn approval_notification_body(&self, summary: &str) -> String {
+    let trimmed = summary.trim();
+    if trimmed.is_empty() || trimmed == "Muse 请求授权确认" {
+      return self
+        .notification_text(
+          "需要授权或输入确认信息以继续",
+          "Approval or additional information is required.",
+          "Perlu persetujuan atau informasi tambahan untuk melanjutkan.",
+        )
+        .to_string();
+    }
+    trimmed.chars().take(120).collect()
+  }
+
+  /// Pemantau notifikasi tiap akun Muse, khusus mobile.
+  ///
+  /// Kenapa mobile saja: di desktop `start_webview_reply_notify_watcher`
+  /// sudah melihat setiap WebView yang hangat, dan membaca cookie protokol
+  /// di Windows bisa menyalakan WebView tersembunyi — pemantau ini di sana
+  /// hanya akan menambah notifikasi dobel dan beban. Di Android mode
+  /// profil tunggal menghancurkan WebView akun lama, jadi satu-satunya
+  /// jalan melihat akun tidak aktif adalah protokolnya, dengan snapshot
+  /// cookie tersimpan yang dibaca tanpa menukar cookie live
+  /// (`export_mobile_cookie_specs`).
+  ///
+  /// Irama pemeriksaan, sengaja pelan karena ini akun sungguhan:
+  /// - pemeriksaan pertama tiap akun 10–60 detik setelah mulai, berurutan
+  ///   supaya tidak menyerbu sekaligus;
+  /// - sesudahnya 60–75 detik per akun (jitter tetap per akun), berurutan,
+  ///   satu koneksi untuk persetujuan + riwayat;
+  /// - kumpulan pesan yang menunggu mengendap diperiksa lagi dalam 25
+  ///   detik, supaya "selesai" tidak telat satu interval penuh;
+  /// - kegagalan mundur 2 → 4 → 8 → 15 menit; cookie kosong 10 menit;
+  ///   sesi kedaluwarsa 15 menit;
+  /// - notifikasi dimatikan (sakelarnya, atau popup dan suara dua-duanya
+  ///   mati) berarti berhenti total dan membuang keadaan, jadi menyalakan
+  ///   lagi mulai dari baseline senyap, bukan banjir.
+  ///
+  /// Pemantau hidup selama proses aplikasi hidup. Kalau penghemat baterai
+  /// membunuh prosesnya, tidak ada yang memeriksa — itu batas yang
+  /// dinyatakan apa adanya di keterangan pengaturannya.
+  #[cfg(mobile)]
+  fn start_muse_account_notify_watcher(self: &Arc<Self>, app: AppHandle) {
+    use crate::muse_notify_watch::{
+      parse_history_snapshot, AccountNotifyState, NotifyEvent, ObserveContext, PendingApproval,
+    };
+    use crate::protocol_muse::MuseNotifyFetchError;
+
+    struct AccountWatch {
+      state: AccountNotifyState,
+      next_due_ms: u64,
+      last_check_started_ms: u64,
+      consecutive_failures: u32,
+    }
+
+    const TICK_MS: u64 = 5_000;
+    const QUICK_RECHECK_MS: u64 = 25_000;
+    const EMPTY_COOKIE_RETRY_MS: u64 = 10 * 60_000;
+    const NEEDS_AUTH_RETRY_MS: u64 = 15 * 60_000;
+
+    // Jitter tetap per akun: akun-akun tidak pernah jatuh tempo serentak,
+    // tapi irama tiap akun tetap bisa diramalkan saat menelusuri log.
+    fn normal_interval_ms(key: &AccountKey) -> u64 {
+      let jitter: u64 = key
+        .uuid
+        .bytes()
+        .fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64))
+        % 16;
+      (60 + jitter) * 1_000
+    }
+
+    fn failure_backoff_ms(consecutive_failures: u32) -> u64 {
+      match consecutive_failures {
+        0 | 1 => 2 * 60_000,
+        2 => 4 * 60_000,
+        3 => 8 * 60_000,
+        _ => 15 * 60_000,
+      }
+    }
+
+    let mgr = Arc::clone(self);
+    tauri::async_runtime::spawn(async move {
+      let mut watches: HashMap<AccountKey, AccountWatch> = HashMap::new();
+      let started_ms = now_ms();
+      loop {
+        tokio::time::sleep(std::time::Duration::from_millis(TICK_MS)).await;
+
+        // Satu potret terkunci per tick: pengaturan, akun yang layak, dan
+        // konteks dedupe (giliran streaming + persetujuan yang sudah
+        // ditampilkan) untuk semuanya sekaligus.
+        let (enabled, accounts) = {
+          let locked = mgr.inner.lock().await;
+          let s = &locked.store.settings;
+          let enabled = s.muse_account_notifications_enabled
+            && (s.reply_notification_enabled || s.reply_sound_enabled);
+          if !enabled {
+            (false, Vec::new())
+          } else {
+            let streaming_status = |status: GroupReplyStatus| {
+              matches!(
+                status,
+                GroupReplyStatus::Queued
+                  | GroupReplyStatus::Sending
+                  | GroupReplyStatus::Streaming
+              )
+            };
+            let mut out = Vec::new();
+            for acc in &locked.store.accounts {
+              if !acc.provider_id.is_muse() || acc.auth_state != AuthState::Authenticated {
+                continue;
+              }
+              let key = AccountKey {
+                provider_id: acc.provider_id.clone(),
+                uuid: acc.uuid.clone(),
+              };
+              if locked.store.pending_cleanup.contains(&key) {
+                continue;
+              }
+              let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) else {
+                continue;
+              };
+              // Status pesan di store ikut dihitung, bukan cuma
+              // in_flight_protocol_muse: kelanjutan giliran sesudah
+              // persetujuan (resolve_approval_and_resume) tidak melewati
+              // penanda in-flight itu. Status streaming sisa proses lama
+              // sudah dinormalkan saat store dimuat, jadi ini bisa
+              // dipercaya di dalam proses.
+              let mut streaming_now = locked
+                .in_flight_protocol_muse
+                .get(&key)
+                .is_some_and(|n| *n > 0);
+              let mut surfaced: HashSet<String> = HashSet::new();
+              for chat in &locked.store.cue_direct_chats {
+                let pid = chat.provider_id.clone().unwrap_or_else(ProviderId::cue);
+                if pid != key.provider_id || chat.account_uuid != key.uuid {
+                  continue;
+                }
+                for m in &chat.messages {
+                  streaming_now |= streaming_status(m.status);
+                  if m.status == GroupReplyStatus::WaitingApproval {
+                    if let Some(ap) = &m.pending_approval {
+                      surfaced.insert(ap.approval_id.clone());
+                    }
+                  }
+                }
+              }
+              for g in &locked.store.group_chats {
+                for m in &g.messages {
+                  if m.sender.as_ref().map(base_account_key).as_ref() != Some(&key) {
+                    continue;
+                  }
+                  streaming_now |= streaming_status(m.status);
+                  if m.status == GroupReplyStatus::WaitingApproval {
+                    if let Some(ap) = &m.pending_approval {
+                      surfaced.insert(ap.approval_id.clone());
+                    }
+                  }
+                }
+              }
+              out.push((
+                key.clone(),
+                acc.alias.clone(),
+                proxy,
+                streaming_now,
+                locked.recent_muse_activity_ms.get(&key).copied(),
+                surfaced,
+              ));
+            }
+            (true, out)
+          }
+        };
+
+        if !enabled {
+          watches.clear();
+          continue;
+        }
+        watches.retain(|key, _| accounts.iter().any(|(k, ..)| k == key));
+
+        for (index, (key, alias, proxy, streaming_now, recent_activity_ms, surfaced)) in
+          accounts.into_iter().enumerate()
+        {
+          let watch = watches.entry(key.clone()).or_insert_with(|| AccountWatch {
+            state: AccountNotifyState::new(),
+            // Berurutan dari 10 detik, berjarak 7 detik, dan tidak lebih
+            // lambat dari semenit untuk akun yang baru muncul belakangan.
+            next_due_ms: now_ms().max(started_ms + 10_000 + (index as u64 % 8) * 7_000),
+            last_check_started_ms: 0,
+            consecutive_failures: 0,
+          });
+          if now_ms() < watch.next_due_ms {
+            continue;
+          }
+          let check_started_ms = now_ms();
+          let streaming_since_last_check = watch.last_check_started_ms > 0
+            && recent_activity_ms
+              .is_some_and(|ts| ts >= watch.last_check_started_ms);
+          watch.last_check_started_ms = check_started_ms;
+
+          let cookie_header = mgr
+            .read_protocol_cookie_header_for_key(&app, &key)
+            .await
+            .unwrap_or_default();
+          if cookie_header.trim().is_empty() {
+            watch.next_due_ms = now_ms() + EMPTY_COOKIE_RETRY_MS;
+            continue;
+          }
+          let snapshot =
+            match crate::protocol_muse::fetch_notify_snapshot(proxy.as_ref(), &cookie_header)
+              .await
+            {
+              Ok(snapshot) => snapshot,
+              Err(MuseNotifyFetchError::NeedsAuth(err)) => {
+                eprintln!("[muse-notify] {} sesi tidak berlaku: {err}", key.uuid);
+                watch.next_due_ms = now_ms() + NEEDS_AUTH_RETRY_MS;
+                continue;
+              }
+              Err(MuseNotifyFetchError::Transient(err)) => {
+                watch.consecutive_failures = watch.consecutive_failures.saturating_add(1);
+                eprintln!(
+                  "[muse-notify] {} pemeriksaan gagal ({}x): {err}",
+                  key.uuid, watch.consecutive_failures
+                );
+                watch.next_due_ms = now_ms() + failure_backoff_ms(watch.consecutive_failures);
+                continue;
+              }
+            };
+          watch.consecutive_failures = 0;
+
+          let history = parse_history_snapshot(&snapshot.history);
+          let approvals: Vec<PendingApproval> = snapshot
+            .pending_approvals
+            .iter()
+            .map(|ap| PendingApproval {
+              approval_id: ap.approval_id.clone(),
+              summary: ap.summary.clone(),
+            })
+            .collect();
+          // Foreground dibaca di sini, bukan di awal tick: pemeriksaan
+          // akun sebelumnya bisa memakan waktu, dan pengguna bisa saja
+          // baru saja membuka chat ini.
+          let outcome = watch.state.observe(
+            &history,
+            &approvals,
+            &ObserveContext {
+              viewing: mgr.mobile_foreground_account().as_ref() == Some(&key),
+              streaming_now,
+              streaming_since_last_check,
+              surfaced_approval_ids: surfaced,
+            },
+          );
+          watch.next_due_ms = now_ms()
+            + if outcome.wants_quick_recheck {
+              QUICK_RECHECK_MS
+            } else {
+              normal_interval_ms(&key)
+            };
+
+          let provider_label = resolve_provider(&key.provider_id)
+            .map(|s| s.info.short_name)
+            .unwrap_or_else(|| key.provider_id.as_str().to_string());
+          let language = mgr.ui_language.load(Ordering::Relaxed);
+          for event in outcome.events {
+            let body = match event {
+              NotifyEvent::ApprovalsNeeded {
+                count,
+                first_summary,
+              } => {
+                let summary = mgr.approval_notification_body(&first_summary);
+                if count > 1 {
+                  match language {
+                    1 => format!("{count} approvals are waiting for you, including: {summary}"),
+                    2 => format!(
+                      "Ada {count} permintaan konfirmasi menunggu Anda, salah satunya: {summary}"
+                    ),
+                    _ => format!("有 {count} 项确认等待处理，其中一项：{summary}"),
+                  }
+                } else {
+                  match language {
+                    1 => format!("Your confirmation is needed: {summary}"),
+                    2 => format!("Perlu konfirmasi Anda: {summary}"),
+                    _ => format!("需要你确认：{summary}"),
+                  }
+                }
+              }
+              NotifyEvent::TurnFinished {
+                message_count,
+                last_text,
+                last_has_media,
+              } => {
+                let preview =
+                  Self::format_notification_preview(&last_text, last_has_media, language);
+                if message_count > 1 {
+                  match language {
+                    1 => format!("Finished — {message_count} new messages, latest: {preview}"),
+                    2 => {
+                      format!("Selesai mengerjakan — {message_count} pesan baru, terakhir: {preview}")
+                    }
+                    _ => format!("已完成——{message_count} 条新消息，最新：{preview}"),
+                  }
+                } else {
+                  match language {
+                    1 => format!("Finished: {preview}"),
+                    2 => format!("Selesai mengerjakan: {preview}"),
+                    _ => format!("已完成：{preview}"),
+                  }
+                }
+              }
+              NotifyEvent::NewMessages {
+                message_count,
+                last_text,
+                last_has_media,
+              } => {
+                let preview =
+                  Self::format_notification_preview(&last_text, last_has_media, language);
+                if message_count > 1 {
+                  match language {
+                    1 => format!("{message_count} new messages, latest: {preview}"),
+                    2 => format!("{message_count} pesan baru, terakhir: {preview}"),
+                    _ => format!("{message_count} 条新消息，最新：{preview}"),
+                  }
+                } else {
+                  match language {
+                    1 => format!("New message: {preview}"),
+                    2 => format!("Pesan baru: {preview}"),
+                    _ => format!("新消息：{preview}"),
+                  }
+                }
+              }
+            };
+            mgr
+              .notify_ai_reply(
+                &app,
+                "direct",
+                format!("{provider_label} · {alias}"),
+                body,
+                Some(key.provider_id.as_str().to_string()),
+                Some(key.uuid.clone()),
+                None,
+              )
+              .await;
+          }
+        }
       }
     });
   }
@@ -7348,6 +7713,8 @@ impl SessionManager {
     }
 
     self.start_webview_auto_approve_watcher(app.clone());
+    #[cfg(mobile)]
+    self.start_muse_account_notify_watcher(app.clone());
     self.retry_pending_cleanups(app).await;
     {
       let webdav_cfg = {
@@ -14214,7 +14581,24 @@ impl SessionManager {
         msg.pending_approval = ap_opt;
       }
       let has_content = !msg.content.trim().is_empty() || !msg.media.is_empty();
-      let notify_info = if prev_status != GroupReplyStatus::Done
+      let notify_info = if prev_status != GroupReplyStatus::WaitingApproval
+        && status == GroupReplyStatus::WaitingApproval
+        && msg.role == "assistant"
+      {
+        // Sama seperti grup: giliran yang terblokir menunggu persetujuan
+        // justru yang paling perlu diketahui pengguna, dan sebelumnya
+        // chat langsung native diam saja di titik ini.
+        let body = self.approval_notification_body(
+          msg
+            .pending_approval
+            .as_ref()
+            .map(|a| a.summary.as_str())
+            .unwrap_or_default(),
+        );
+        let suffix =
+          self.notification_text("（待确认）", " (approval required)", " (perlu persetujuan)");
+        Some((format!("{provider_label} · {display_alias}{suffix}"), body))
+      } else if prev_status != GroupReplyStatus::Done
         && status == GroupReplyStatus::Done
         && msg.role == "assistant"
         && has_content
@@ -18797,6 +19181,7 @@ impl SessionManager {
     reply_sound_custom_data_url: Option<String>,
     clear_reply_sound_custom: Option<bool>,
     notify_only_when_background: Option<bool>,
+    muse_account_notifications_enabled: Option<bool>,
     download_directory: Option<String>,
   ) -> Result<ManagerSnapshot, String> {
     let shortcut = raw_shortcut.trim().to_string();
@@ -18909,6 +19294,8 @@ impl SessionManager {
       };
       let next_notify_bg_only =
         notify_only_when_background.unwrap_or(previous.notify_only_when_background);
+      let next_muse_account_notif = muse_account_notifications_enabled
+        .unwrap_or(previous.muse_account_notifications_enabled);
       locked.store.settings.minimize_to_tray = minimize_to_tray;
       locked.store.settings.global_shortcut = shortcut;
       locked.store.settings.auto_approve = next_auto_approve;
@@ -18925,6 +19312,7 @@ impl SessionManager {
       locked.store.settings.reply_sound_custom_name = next_custom_name;
       locked.store.settings.reply_sound_custom_data_url = next_custom_data;
       locked.store.settings.notify_only_when_background = next_notify_bg_only;
+      locked.store.settings.muse_account_notifications_enabled = next_muse_account_notif;
       #[cfg(desktop)]
       if let Some(directory) = download_directory {
         locked.store.settings.download_directory = directory;
@@ -25703,6 +26091,11 @@ impl SessionManager {
           let Some(active_key) = matched_key else {
             return;
           };
+          if let Ok(mut slot) = self.mobile_foreground_account.lock() {
+            if slot.as_ref() == Some(&active_key) {
+              *slot = None;
+            }
+          }
           locked.active_slot = None;
           let xd_key = if active_key.provider_id.is_xiaodou() {
             Some(active_key)
@@ -25865,6 +26258,34 @@ impl SessionManager {
             view_instance_id,
           )
           .await;
+      }
+      MobileSessionEvent::ActivityVisibility {
+        provider_id,
+        uuid,
+        switch_seq,
+        view_instance_id,
+        foreground,
+      } => {
+        let _ = (switch_seq, view_instance_id);
+        let Some(pid) = ProviderId::parse(&provider_id) else {
+          return;
+        };
+        let Some(norm_uuid) = normalize_uuid(&uuid) else {
+          return;
+        };
+        let key = AccountKey {
+          provider_id: pid,
+          uuid: norm_uuid,
+        };
+        if let Ok(mut slot) = self.mobile_foreground_account.lock() {
+          if foreground {
+            *slot = Some(key);
+          } else if slot.as_ref() == Some(&key) {
+            // Event latar dari Activity lama tidak boleh menghapus
+            // akun lain yang sudah telanjur di depan.
+            *slot = None;
+          }
+        }
       }
     }
   }
@@ -29559,18 +29980,12 @@ impl SessionManager {
         && status == GroupReplyStatus::WaitingApproval
         && m.role == "assistant"
       {
-        let body = m
-          .pending_approval
-          .as_ref()
-          .map(|a| a.summary.chars().take(120).collect::<String>())
-          .filter(|s| !s.trim().is_empty())
-          .unwrap_or_else(|| {
-            self.notification_text(
-              "需要授权或输入确认信息以继续",
-              "Approval or additional information is required.",
-              "Perlu persetujuan atau informasi tambahan untuk melanjutkan.",
-            ).to_string()
-          });
+        let body = self.approval_notification_body(
+          m.pending_approval
+            .as_ref()
+            .map(|a| a.summary.as_str())
+            .unwrap_or_default(),
+        );
         let status = self.notification_text("（待确认）", " (approval required)", " (perlu persetujuan)");
         Some((format!("{group_name} · {}{status}", m.sender_name), body))
       } else if prev_status != GroupReplyStatus::Done

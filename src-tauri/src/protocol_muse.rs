@@ -1397,19 +1397,29 @@ impl MuseNoiseConn {
   }
 
   async fn fetch_all_pending_approvals(&mut self) -> Vec<DirectApprovalRequest> {
+    match self.try_fetch_all_pending_approvals().await {
+      Ok(approvals) => approvals,
+      Err(err) => {
+        eprintln!("[muse-approval] GET /approvals gagal: {}", err);
+        Vec::new()
+      }
+    }
+  }
+
+  /// Varian yang melaporkan kegagalan, untuk pemanggil yang perlu membedakan
+  /// "tidak ada persetujuan tertunda" dari "pemeriksaannya gagal" — pemantau
+  /// notifikasi harus mundur (backoff) pada yang kedua, bukan menganggap
+  /// akunnya sehat dan senyap.
+  async fn try_fetch_all_pending_approvals(
+    &mut self,
+  ) -> Result<Vec<DirectApprovalRequest>, String> {
     let val = match self
       .unary_json(SERVICE_SENTINEL, "GET", "/approvals", &[], Duration::from_secs(8))
       .await
     {
       Ok((status, val)) if (200..300).contains(&status) => val,
-      Ok((status, val)) => {
-        eprintln!("[muse-approval] GET /approvals HTTP {}: {}", status, val);
-        return Vec::new();
-      }
-      Err(err) => {
-        eprintln!("[muse-approval] GET /approvals err: {}", err);
-        return Vec::new();
-      }
+      Ok((status, _)) => return Err(format!("HTTP {status}")),
+      Err(err) => return Err(err),
     };
     let Some(arr) = val
       .get("pending_approvals")
@@ -1426,7 +1436,7 @@ impl MuseNoiseConn {
       .and_then(|v| v.as_array())
       .or_else(|| val.as_array())
     else {
-      return Vec::new();
+      return Ok(Vec::new());
     };
     let mut out = Vec::new();
     for item in arr {
@@ -1455,7 +1465,7 @@ impl MuseNoiseConn {
       }
       out.push(build_muse_approval_request(item, aid));
     }
-    out
+    Ok(out)
   }
 
   async fn fetch_pending_approval(
@@ -3283,7 +3293,7 @@ async fn resolve_muse_media_candidates(
   }
 }
 
-fn history_entry_role(entry: &Value) -> String {
+pub(crate) fn history_entry_role(entry: &Value) -> String {
   let payload = entry.get("payload").unwrap_or(entry);
   if let Some(r) = entry
     .get("role")
@@ -4902,6 +4912,82 @@ where
     }
   }
   Ok(resolved_count)
+}
+
+/// Satu pemeriksaan pemantau notifikasi: persetujuan tertunda + ekor
+/// riwayat chat utama, lewat satu koneksi Noise yang sama.
+#[cfg_attr(desktop, allow(dead_code))]
+pub struct MuseNotifySnapshot {
+  pub pending_approvals: Vec<DirectApprovalRequest>,
+  pub history: Value,
+}
+
+#[cfg_attr(desktop, allow(dead_code))]
+#[derive(Debug)]
+pub enum MuseNotifyFetchError {
+  /// Cookie kedaluwarsa / sesi tidak berlaku. Memeriksa lagi semenit lagi
+  /// tidak akan menolong; pemanggil mundur jauh lebih lama.
+  NeedsAuth(String),
+  Transient(String),
+}
+
+#[cfg_attr(desktop, allow(dead_code))]
+pub async fn fetch_notify_snapshot(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+) -> Result<MuseNotifySnapshot, MuseNotifyFetchError> {
+  if cookie_header.trim().is_empty() {
+    return Err(MuseNotifyFetchError::NeedsAuth(
+      "cookie kosong".to_string(),
+    ));
+  }
+  let client = build_protocol_http_client(proxy_url, 15)
+    .map_err(MuseNotifyFetchError::Transient)?;
+  let mut conn = match connect_muse_noise(&client, proxy_url, cookie_header).await {
+    ProtocolOutcome::Ok(c) => c,
+    ProtocolOutcome::NeedsAuth(m) => return Err(MuseNotifyFetchError::NeedsAuth(m)),
+    ProtocolOutcome::FallbackWebView(m) => return Err(MuseNotifyFetchError::Transient(m)),
+    ProtocolOutcome::NeedsApproval { .. } => {
+      return Err(MuseNotifyFetchError::Transient(
+        "koneksi meminta persetujuan".to_string(),
+      ))
+    }
+  };
+  let pending_approvals = conn
+    .try_fetch_all_pending_approvals()
+    .await
+    .map_err(|e| MuseNotifyFetchError::Transient(format!("/approvals: {e}")))?;
+  // 30 entri memberi ruang untuk giliran bergelembung banyak; jalur media
+  // yang sudah terbukti memakai 15, jadi batas yang ditolak server jatuh
+  // ke 15 pada koneksi yang sama, bukan gagal selamanya.
+  let mut last_err = String::new();
+  for limit in [30, 15] {
+    match conn
+      .unary_json(
+        SERVICE_DAEMON,
+        "GET",
+        &format!("/chat/history?limit={limit}"),
+        &[],
+        Duration::from_secs(10),
+      )
+      .await
+    {
+      Ok((status, val)) if (200..300).contains(&status) => {
+        return Ok(MuseNotifySnapshot {
+          pending_approvals,
+          history: val,
+        });
+      }
+      Ok((status, _)) if status == 401 || status == 403 => {
+        return Err(MuseNotifyFetchError::NeedsAuth(format!(
+          "/chat/history HTTP {status}"
+        )));
+      }
+      Ok((status, _)) => last_err = format!("/chat/history?limit={limit} HTTP {status}"),
+      Err(err) => last_err = format!("/chat/history?limit={limit}: {err}"),
+    }
+  }
+  Err(MuseNotifyFetchError::Transient(last_err))
 }
 
 #[cfg(test)]

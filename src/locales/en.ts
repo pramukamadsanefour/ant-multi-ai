@@ -425,6 +425,8 @@ export const english = {
   "自定义通知音": "Custom alert sound",
   "仅窗口后台或非当前会话时提醒": "Notify only in the background or outside the active chat",
   "覆盖协议直聊与群聊 AI 回复，可随时关闭通知或声音；网页模式不触发。": "Applies to direct and group chat replies. You can turn off notifications or sounds at any time.",
+  "每个 Muse 账号的通知": "Notifications for every Muse account",
+  "应用进程存活期间，每分钟左右逐个检查已登录的 Muse 账号：任务完成、需要你确认、或有新消息时通知你，包括网页模式里没有打开的账号。检查是定时的，所以通知可能晚一到两分钟；如果系统省电杀掉了应用进程，检查也会停。正在看的聊天不会重复提醒。": "While the app process is alive, each signed-in Muse account is checked in turn about once a minute. You hear when a task finishes, when your confirmation is needed, and when a new message arrives — including web-mode accounts that aren't open. Checks are periodic, so news can run a minute or two late, and if battery saving kills the app process the checks stop too. The chat you're looking at won't notify you again.",
   "取消": "Cancel",
   "账号设置": "Account settings",
   "备注名称（留空则自动获取登录邮箱）": "Display name (blank to use the sign-in email)",

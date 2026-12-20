@@ -67,6 +67,21 @@ jobs:
                   }
               }
           }
+          // beforeSettings tidak menjangkau repositories tingkat proyek
+          // (buildSrc, buildscript, allprojects di gen/android), dan dari
+          // situlah 429 Maven Central muncul lagi pada 2026-12-20. Mirror
+          // didaftarkan di init script supaya urutannya paling depan,
+          // sebelum google()/mavenCentral() dari skrip proyek.
+          allprojects {
+              buildscript {
+                  repositories {
+                      maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
+                  }
+              }
+              repositories {
+                  maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }
+              }
+          }
           EOF
       - uses: actions/setup-go@v6
         with:

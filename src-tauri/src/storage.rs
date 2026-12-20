@@ -574,6 +574,12 @@ pub struct AppSettings {
   /// terbaca menyala, sama seperti notifikasi balasan di atasnya.
   #[serde(default = "default_true")]
   pub muse_account_notifications_enabled: bool,
+  /// Layanan latar Android yang menjaga proses tetap hidup supaya
+  /// pemantau tidak dibunuh penghemat baterai. Bawaannya menyala karena
+  /// tanpa itu notifikasi bergantung belas kasihan sistem; notifikasi
+  /// permanennya berprioritas rendah dan sakelarnya ada di pengaturan.
+  #[serde(default = "default_true")]
+  pub notify_keep_alive_enabled: bool,
   #[serde(default)]
   pub ai_note_access_enabled: bool,
   #[serde(default)]
@@ -615,6 +621,7 @@ impl Default for AppSettings {
       reply_sound_custom_data_url: None,
       notify_only_when_background: false,
       muse_account_notifications_enabled: true,
+      notify_keep_alive_enabled: true,
       ai_note_access_enabled: false,
       relay_proxy: RelayProxyConfig::default(),
       webdav: WebDavConfig::default(),
@@ -1816,6 +1823,13 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       .and_then(|v| v.as_bool())
     {
       settings.muse_account_notifications_enabled = per_account;
+    }
+    if let Some(keep_alive) = settings_obj
+      .get("notifyKeepAliveEnabled")
+      .or_else(|| settings_obj.get("notify_keep_alive_enabled"))
+      .and_then(|v| v.as_bool())
+    {
+      settings.notify_keep_alive_enabled = keep_alive;
     }
     if let Some(ai_notes) = settings_obj
       .get("aiNoteAccessEnabled")

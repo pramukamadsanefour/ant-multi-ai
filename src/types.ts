@@ -51,6 +51,36 @@ export interface BrowserBridgeConfig {
   requireApprovalForSensitive: boolean;
 }
 
+export interface NotifyWatchAccountStatus {
+  alias: string;
+  uuid: string;
+  lastCheckMs: number;
+  nextCheckMs: number;
+  result: string;
+  detail: string;
+  messagesRead: number;
+  pendingApprovals: number;
+  notificationsSent: number;
+  lastNotificationMs: number;
+  shape: string;
+  viewing: boolean;
+  streaming: boolean;
+}
+
+export interface NotifyWatchStatus {
+  watcherStartedMs: number;
+  lastTickMs: number;
+  enabled: boolean;
+  keepAliveEnabled: boolean;
+  keepAliveRunning: boolean;
+  permission: string;
+  batteryUnrestricted: boolean | null;
+  lastSendMs: number;
+  lastSendResult: string;
+  accounts: NotifyWatchAccountStatus[];
+  note: string;
+}
+
 export interface BrowserBridgeStatus {
   supported: boolean;
   enabled: boolean;
@@ -283,6 +313,7 @@ export interface AppSettings {
   replySoundCustomDataUrl?: string | null;
   notifyOnlyWhenBackground?: boolean;
   museAccountNotificationsEnabled?: boolean;
+  notifyKeepAliveEnabled?: boolean;
   aiNoteAccessEnabled?: boolean;
   relayProxy?: RelayProxyConfig;
   webdav?: WebDavConfig;

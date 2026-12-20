@@ -28,6 +28,7 @@ import type {
   AccountRecord,
   AiReplyNotificationPayload,
   BrowserBridgeStatus,
+  NotifyWatchStatus,
   BrowserBridgeUpdateResponse,
   CachedMediaPayload,
   ComputerUseApprovalMode,
@@ -370,6 +371,9 @@ type ModalMode =
       bridgeMaxSteps: number;
       bridgeRequireApproval: boolean;
       bridgeStatus?: BrowserBridgeStatus | null;
+      notifyWatchStatus?: NotifyWatchStatus | null;
+      notifyWatchBusy?: boolean;
+      notifyWatchMessage?: string | null;
       bridgeSaving?: boolean;
       bridgeMessage?: string | null;
       imStatuses?: ImChannelRuntimeStatus[];
@@ -6466,6 +6470,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <input id="modal-muse-account-notifications-checkbox" class="setting-checkbox" type="checkbox" ${modal.museAccountNotificationsEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
         </label>
         <div class="modal-hint">${tHtml("应用进程存活期间，每分钟左右逐个检查已登录的 Muse 账号：任务完成、需要你确认、或有新消息时通知你，包括网页模式里没有打开的账号。检查是定时的，所以通知可能晚一到两分钟；如果系统省电杀掉了应用进程，检查也会停。正在看的聊天不会重复提醒。")}</div>
+        <div class="setting-field-head">
+          <span class="modal-desc">${tHtml("Status pemantau")}</span>
+        </div>
+        ${notifyWatchPanelHtml(modal.notifyWatchStatus, Boolean(modal.notifyWatchBusy), modal.notifyWatchMessage)}
         ` : `<div class="modal-hint">${tHtml("覆盖协议直聊与群聊 AI 回复，可随时关闭通知或声音；网页模式不触发。")}</div>`}
       </div>
     `;
@@ -14580,6 +14588,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         })
         .catch(() => {});
       startImStatusPolling(openingModal);
+    } else {
+      startNotifyWatchPolling(openingModal as Extract<ModalMode, { kind: "settings" }>);
     }
   };
 
@@ -18003,6 +18013,58 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
     }
   });
+
+  const notifyWatchAction = async (
+    run: () => Promise<NotifyWatchStatus | null>,
+    done?: string,
+  ) => {
+    const cur = modal;
+    if (cur.kind !== "settings" || cur.notifyWatchBusy) return;
+    cur.notifyWatchBusy = true;
+    cur.notifyWatchMessage = null;
+    render();
+    try {
+      const st = await run();
+      if (modal === cur) {
+        if (st) cur.notifyWatchStatus = st;
+        cur.notifyWatchMessage = done ?? null;
+      }
+    } catch (err) {
+      if (modal === cur) cur.notifyWatchMessage = tBackend(String(err));
+    } finally {
+      if (modal === cur) {
+        cur.notifyWatchBusy = false;
+        render();
+      }
+    }
+  };
+  document.querySelector("#modal-notify-check-now-btn")?.addEventListener("click", () => {
+    void notifyWatchAction(
+      () => invoke<NotifyWatchStatus>("check_muse_notify_now"),
+      t("Pemeriksaan selesai; hasilnya di daftar akun di atas. Panel ini menyegar sendiri tiap beberapa detik."),
+    );
+  });
+  document.querySelector("#modal-notify-permission-btn")?.addEventListener("click", () => {
+    void notifyWatchAction(() => invoke<NotifyWatchStatus>("request_notification_permission"));
+  });
+  document.querySelector("#modal-notify-test-now-btn")?.addEventListener("click", () => {
+    void notifyWatchAction(async () => {
+      await invoke("test_reply_notification", { enablePopup: true, enableSound: false });
+      return invoke<NotifyWatchStatus>("get_muse_notify_watch_status");
+    }, t("Notifikasi uji dikirim ke sistem. Kalau tidak muncul di laci notifikasi, izinnya atau penghemat baterai yang menahannya."));
+  });
+  document.querySelector("#modal-notify-battery-btn")?.addEventListener("click", () => {
+    void invoke("open_battery_settings").catch((err) => {
+      if (modal.kind === "settings") {
+        modal.notifyWatchMessage = tBackend(String(err));
+        render();
+      }
+    });
+  });
+  document.querySelector<HTMLInputElement>("#modal-notify-keep-alive-checkbox")?.addEventListener("change", (ev) => {
+    const enabled = (ev.currentTarget as HTMLInputElement).checked;
+    void notifyWatchAction(() => invoke<NotifyWatchStatus>("set_notify_keep_alive", { enabled }));
+  });
   const applyBridgeConfig = async (regenerateToken: boolean) => {
     const cur = modal;
     if (cur.kind !== "settings" || cur.bridgeSaving) return;
@@ -20839,6 +20901,125 @@ function stopImStatusPolling(): void {
     window.clearInterval(imStatusPollTimer);
     imStatusPollTimer = null;
   }
+}
+
+// --- Panel status pemantau notifikasi Muse ------------------------------
+// Semua teks baru di sini berbahasa Indonesia sebagai sumbernya; tabel
+// Inggris menerjemahkannya, dan rantai fallback tidak pernah sampai ke
+// Mandarin.
+let notifyWatchPollTimer: number | null = null;
+
+function stopNotifyWatchPolling(): void {
+  if (notifyWatchPollTimer !== null) {
+    window.clearInterval(notifyWatchPollTimer);
+    notifyWatchPollTimer = null;
+  }
+}
+
+function startNotifyWatchPolling(targetModal: Extract<ModalMode, { kind: "settings" }>): void {
+  stopNotifyWatchPolling();
+  const refresh = () => {
+    if (modal !== targetModal || modal.kind !== "settings") {
+      stopNotifyWatchPolling();
+      return;
+    }
+    if (modal.tab !== "notifications" || targetModal.notifyWatchBusy) return;
+    void invoke<NotifyWatchStatus>("get_muse_notify_watch_status")
+      .then((st) => {
+        if (modal !== targetModal || modal.kind !== "settings") return;
+        if (JSON.stringify(st) !== JSON.stringify(targetModal.notifyWatchStatus ?? null)) {
+          targetModal.notifyWatchStatus = st;
+          render();
+        }
+      })
+      .catch(() => {});
+  };
+  refresh();
+  notifyWatchPollTimer = window.setInterval(refresh, 3000);
+}
+
+function notifyClock(ms: number): string {
+  if (!ms) return t("belum pernah");
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const today = new Date();
+  const sameDay = d.toDateString() === today.toDateString();
+  const clock = `${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}`;
+  return sameDay ? clock : `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${clock}`;
+}
+
+function notifyResultLabel(result: string): string {
+  switch (result) {
+    case "ok": return t("berhasil");
+    case "sebagian": return t("berhasil sebagian");
+    case "cookie_kosong": return t("cookie tidak ada");
+    case "sesi_tidak_berlaku": return t("sesi tidak berlaku");
+    case "dibatasi": return t("dibatasi server (429)");
+    case "gagal": return t("gagal");
+    case "tidak_dipantau": return t("tidak dipantau");
+    default: return t("belum diperiksa");
+  }
+}
+
+function notifyWatchPanelHtml(st: NotifyWatchStatus | null | undefined, busy: boolean, message: string | null | undefined): string {
+  if (!st) {
+    return `<div class="modal-hint">${tHtml("Memuat status pemantau…")}</div>`;
+  }
+  const permissionOk = st.permission === "granted";
+  const permissionText = permissionOk
+    ? t("izin notifikasi: diberikan")
+    : st.permission === "denied"
+      ? t("izin notifikasi: DITOLAK — kabar apa pun tidak bisa tampil. Izinkan Ant Multi AI di Pengaturan HP, bagian Notifikasi.")
+      : t("izin notifikasi: belum diberikan — ketuk tombol Minta izin di bawah");
+  const lines: string[] = [];
+  lines.push(permissionText);
+  lines.push(st.watcherStartedMs
+    ? t("pemantau hidup sejak {0}, terakhir berdenyut {1}", notifyClock(st.watcherStartedMs), notifyClock(st.lastTickMs))
+    : t("pemantau belum pernah hidup di proses ini"));
+  lines.push(st.keepAliveRunning
+    ? t("layanan latar: berjalan")
+    : st.keepAliveEnabled
+      ? t("layanan latar: diminta menyala tapi tidak berjalan")
+      : t("layanan latar: mati (sakelarnya mati)"));
+  if (st.batteryUnrestricted === false) {
+    lines.push(t("penghemat baterai masih membatasi aplikasi ini; layanan latar biasanya cukup, tapi mengecualikannya lebih aman"));
+  } else if (st.batteryUnrestricted === true) {
+    lines.push(t("penghemat baterai: aplikasi dikecualikan"));
+  }
+  if (st.lastSendMs) {
+    lines.push(t("kiriman terakhir {0}: {1}", notifyClock(st.lastSendMs), tBackend(st.lastSendResult)));
+  }
+  if (st.note) lines.push(tBackend(st.note));
+  const rows = st.accounts.map((a) => {
+    const flags = [
+      a.viewing ? t("sedang dibuka di layar, jadi tidak dikabari") : "",
+      a.streaming ? t("giliran lewat aplikasi sedang jalan") : "",
+    ].filter(Boolean).join("; ");
+    return `<div class="notify-watch-account">
+      <div><strong>${escapeHtml(localizeAccountAlias(a.alias) || a.uuid.slice(0, 8))}</strong> · ${escapeHtml(notifyResultLabel(a.result))}</div>
+      <div class="modal-hint">${escapeHtml(t("diperiksa {0}, berikutnya {1} · {2} pesan terbaca · {3} konfirmasi tertunda · {4} notifikasi terkirim", notifyClock(a.lastCheckMs), notifyClock(a.nextCheckMs), a.messagesRead, a.pendingApprovals, a.notificationsSent))}</div>
+      ${a.detail ? `<div class="modal-hint">${escapeHtml(tBackend(a.detail))}</div>` : ""}
+      ${flags ? `<div class="modal-hint">${escapeHtml(flags)}</div>` : ""}
+      ${a.shape ? `<div class="modal-hint notify-watch-shape">${escapeHtml(a.shape)}</div>` : ""}
+    </div>`;
+  }).join("");
+  return `
+    <div class="notify-watch-panel">
+      ${lines.map((l) => `<div class="modal-hint">${escapeHtml(l)}</div>`).join("")}
+      ${st.accounts.length ? rows : `<div class="modal-hint">${tHtml("Tidak ada akun Muse yang dipantau saat ini.")}</div>`}
+      ${message ? `<div class="modal-hint">${escapeHtml(message)}</div>` : ""}
+      <div class="preset-chips">
+        <button id="modal-notify-test-now-btn" class="btn mini-test-btn" type="button" ${busy ? "disabled" : ""}>${tHtml("Uji notifikasi")}</button>
+        <button id="modal-notify-check-now-btn" class="btn mini-test-btn" type="button" ${busy ? "disabled" : ""}>${busy ? tHtml("Memeriksa…") : tHtml("Periksa sekarang")}</button>
+        ${permissionOk ? "" : `<button id="modal-notify-permission-btn" class="btn mini-test-btn" type="button" ${busy ? "disabled" : ""}>${tHtml("Minta izin notifikasi")}</button>`}
+        <button id="modal-notify-battery-btn" class="btn mini-test-btn" type="button">${tHtml("Pengaturan baterai")}</button>
+      </div>
+      <label class="setting-row" for="modal-notify-keep-alive-checkbox">
+        <span class="setting-label">${tHtml("Jaga aplikasi tetap hidup di latar")}</span>
+        <input id="modal-notify-keep-alive-checkbox" class="setting-checkbox" type="checkbox" ${st.keepAliveEnabled ? "checked" : ""} ${busy ? "disabled" : ""} />
+      </label>
+      <div class="modal-hint">${tHtml("Bawaannya menyala: Android menunjukkan satu notifikasi pelan yang selalu ada, dan sebagai gantinya proses aplikasi tidak dibunuh penghemat baterai. Matikan kalau notifikasi permanennya mengganggu, tapi kabar lalu hanya datang selama aplikasi masih hidup.")}</div>
+    </div>`;
 }
 
 function startImStatusPolling(targetModal: Extract<ModalMode, { kind: "settings" }>): void {

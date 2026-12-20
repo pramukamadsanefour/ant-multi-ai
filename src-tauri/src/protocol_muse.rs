@@ -4916,10 +4916,20 @@ where
 
 /// Satu pemeriksaan pemantau notifikasi: persetujuan tertunda + ekor
 /// riwayat chat utama, lewat satu koneksi Noise yang sama.
+///
+/// Persetujuan dan riwayat diambil terpisah dan kegagalan salah satunya
+/// TIDAK menggagalkan yang lain: versi lama memakai `?` pada persetujuan,
+/// jadi satu endpoint yang berubah membungkam seluruh pemantau tanpa
+/// jejak. Koneksi juga berlangganan dulu seperti jalur chat/grup yang
+/// terbukti jalan, karena riwayat selama ini hanya pernah diambil dari
+/// koneksi yang sudah berlangganan.
 #[cfg_attr(desktop, allow(dead_code))]
 pub struct MuseNotifySnapshot {
   pub pending_approvals: Vec<DirectApprovalRequest>,
-  pub history: Value,
+  /// `None` bila riwayat gagal diambil; persetujuannya tetap berguna.
+  pub history: Option<Value>,
+  pub approvals_error: Option<String>,
+  pub history_error: Option<String>,
 }
 
 #[cfg_attr(desktop, allow(dead_code))]
@@ -4928,6 +4938,9 @@ pub enum MuseNotifyFetchError {
   /// Cookie kedaluwarsa / sesi tidak berlaku. Memeriksa lagi semenit lagi
   /// tidak akan menolong; pemanggil mundur jauh lebih lama.
   NeedsAuth(String),
+  /// HTTP 429: pemanggil berhenti memeriksa akun ini jauh lebih lama,
+  /// bukan mencoba lagi semenit kemudian.
+  RateLimited(String),
   Transient(String),
 }
 
@@ -4937,9 +4950,7 @@ pub async fn fetch_notify_snapshot(
   cookie_header: &str,
 ) -> Result<MuseNotifySnapshot, MuseNotifyFetchError> {
   if cookie_header.trim().is_empty() {
-    return Err(MuseNotifyFetchError::NeedsAuth(
-      "cookie kosong".to_string(),
-    ));
+    return Err(MuseNotifyFetchError::NeedsAuth("cookie kosong".to_string()));
   }
   let client = build_protocol_http_client(proxy_url, 15)
     .map_err(MuseNotifyFetchError::Transient)?;
@@ -4953,13 +4964,29 @@ pub async fn fetch_notify_snapshot(
       ))
     }
   };
-  let pending_approvals = conn
-    .try_fetch_all_pending_approvals()
+  // Sama seperti jalur yang terbukti: berlangganan dulu, tunggu ack-nya
+  // sebentar. Kegagalan di sini tidak fatal — permintaan di bawah yang
+  // menentukan, dan errornya tercatat apa adanya.
+  let sub_body = serde_json::json!({ "delta_stream": true }).to_string();
+  if conn
+    .send_request_with_id(1, SERVICE_DAEMON, "POST", "/chat/subscribe", sub_body.as_bytes())
     .await
-    .map_err(|e| MuseNotifyFetchError::Transient(format!("/approvals: {e}")))?;
+    .is_ok()
+  {
+    conn.await_subscribe_ack(Duration::from_secs(2)).await;
+  }
+
+  let (pending_approvals, approvals_error) = match conn.try_fetch_all_pending_approvals().await {
+    Ok(list) => (list, None),
+    Err(e) if e.contains("HTTP 429") => {
+      return Err(MuseNotifyFetchError::RateLimited(format!("/approvals: {e}")))
+    }
+    Err(e) => (Vec::new(), Some(format!("/approvals: {e}"))),
+  };
   // 30 entri memberi ruang untuk giliran bergelembung banyak; jalur media
   // yang sudah terbukti memakai 15, jadi batas yang ditolak server jatuh
   // ke 15 pada koneksi yang sama, bukan gagal selamanya.
+  let mut history = None;
   let mut last_err = String::new();
   for limit in [30, 15] {
     match conn
@@ -4973,12 +5000,21 @@ pub async fn fetch_notify_snapshot(
       .await
     {
       Ok((status, val)) if (200..300).contains(&status) => {
-        return Ok(MuseNotifySnapshot {
-          pending_approvals,
-          history: val,
-        });
+        history = Some(val);
+        break;
+      }
+      Ok((429, _)) => {
+        return Err(MuseNotifyFetchError::RateLimited(
+          "/chat/history HTTP 429".to_string(),
+        ));
       }
       Ok((status, _)) if status == 401 || status == 403 => {
+        if approvals_error.is_none() {
+          // Persetujuan barusan berhasil, jadi sesi ini hidup; yang
+          // ditolak hanya riwayatnya. Catat, jangan vonis sesi mati.
+          last_err = format!("/chat/history HTTP {status}");
+          break;
+        }
         return Err(MuseNotifyFetchError::NeedsAuth(format!(
           "/chat/history HTTP {status}"
         )));
@@ -4987,7 +5023,20 @@ pub async fn fetch_notify_snapshot(
       Err(err) => last_err = format!("/chat/history?limit={limit}: {err}"),
     }
   }
-  Err(MuseNotifyFetchError::Transient(last_err))
+  let history_error = if history.is_none() { Some(last_err) } else { None };
+  if history.is_none() && approvals_error.is_some() {
+    return Err(MuseNotifyFetchError::Transient(format!(
+      "{}; {}",
+      approvals_error.unwrap_or_default(),
+      history_error.unwrap_or_default()
+    )));
+  }
+  Ok(MuseNotifySnapshot {
+    pending_approvals,
+    history,
+    approvals_error,
+    history_error,
+  })
 }
 
 #[cfg(test)]

@@ -6003,7 +6003,51 @@ pub struct SessionManager {
   // balapan dengan ekspor identity/import/copy pada profile default yang sama.
   #[cfg_attr(not(mobile), allow(dead_code))]
   single_profile_lock: tokio::sync::Mutex<()>,
+  notify_watch_status: Arc<std::sync::Mutex<NotifyWatchStatus>>,
+  notify_watch_wake: tokio::sync::Notify,
+  notify_watch_force: AtomicBool,
   inner: Mutex<InnerState>,
+}
+
+
+/// Status pemantau notifikasi Muse untuk panel diagnosis di pengaturan.
+/// Isinya hanya waktu, hitungan, nama bentuk data, dan pesan error —
+/// tidak pernah nilai cookie, token, atau isi pesan.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotifyWatchAccountStatus {
+  pub alias: String,
+  pub uuid: String,
+  pub last_check_ms: u64,
+  pub next_check_ms: u64,
+  /// "ok" | "sebagian" | "cookie_kosong" | "sesi_tidak_berlaku" |
+  /// "dibatasi" | "gagal" | "belum" | "tidak_dipantau"
+  pub result: String,
+  pub detail: String,
+  pub messages_read: usize,
+  pub pending_approvals: usize,
+  pub notifications_sent: u64,
+  pub last_notification_ms: u64,
+  pub shape: String,
+  pub viewing: bool,
+  pub streaming: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotifyWatchStatus {
+  pub watcher_started_ms: u64,
+  pub last_tick_ms: u64,
+  pub enabled: bool,
+  pub keep_alive_enabled: bool,
+  pub keep_alive_running: bool,
+  /// "granted" | "denied" | "prompt" | "prompt-with-rationale" | "unknown"
+  pub permission: String,
+  pub battery_unrestricted: Option<bool>,
+  pub last_send_ms: u64,
+  pub last_send_result: String,
+  pub accounts: Vec<NotifyWatchAccountStatus>,
+  pub note: String,
 }
 
 impl SessionManager {
@@ -6107,6 +6151,9 @@ impl SessionManager {
       im_channels,
       self_hosted_rt,
       single_profile_lock: tokio::sync::Mutex::new(()),
+      notify_watch_status: Arc::new(std::sync::Mutex::new(NotifyWatchStatus::default())),
+      notify_watch_wake: tokio::sync::Notify::new(),
+      notify_watch_force: AtomicBool::new(false),
       inner: Mutex::new(InnerState {
         store_path,
         app_data_dir,
@@ -6523,7 +6570,8 @@ impl SessionManager {
   #[cfg(mobile)]
   fn start_muse_account_notify_watcher(self: &Arc<Self>, app: AppHandle) {
     use crate::muse_notify_watch::{
-      parse_history_snapshot, AccountNotifyState, NotifyEvent, ObserveContext, PendingApproval,
+      history_shape_summary, parse_history_snapshot, AccountNotifyState, HistorySnapshot,
+      NotifyEvent, ObserveContext, PendingApproval,
     };
     use crate::protocol_muse::MuseNotifyFetchError;
 
@@ -6532,12 +6580,20 @@ impl SessionManager {
       next_due_ms: u64,
       last_check_started_ms: u64,
       consecutive_failures: u32,
+      /// Batas mundur karena HTTP 429. Tombol "Periksa sekarang" pun
+      /// tidak boleh menembusnya.
+      rate_limited_until_ms: u64,
+      status: NotifyWatchAccountStatus,
     }
 
     const TICK_MS: u64 = 5_000;
     const QUICK_RECHECK_MS: u64 = 25_000;
-    const EMPTY_COOKIE_RETRY_MS: u64 = 10 * 60_000;
-    const NEEDS_AUTH_RETRY_MS: u64 = 15 * 60_000;
+    // Mundurnya sengaja tidak jauh untuk kegagalan yang belum jelas:
+    // panel status menunjukkan errornya, dan pemeriksaan berikutnya
+    // datang cukup cepat untuk melihat apakah sudah pulih.
+    const EMPTY_COOKIE_RETRY_MS: u64 = 3 * 60_000;
+    const NEEDS_AUTH_RETRY_MS: u64 = 10 * 60_000;
+    const RATE_LIMITED_RETRY_MS: u64 = 30 * 60_000;
 
     // Jitter tetap per akun: akun-akun tidak pernah jatuh tempo serentak,
     // tapi irama tiap akun tetap bisa diramalkan saat menelusuri log.
@@ -6552,10 +6608,10 @@ impl SessionManager {
 
     fn failure_backoff_ms(consecutive_failures: u32) -> u64 {
       match consecutive_failures {
-        0 | 1 => 2 * 60_000,
-        2 => 4 * 60_000,
-        3 => 8 * 60_000,
-        _ => 15 * 60_000,
+        0 | 1 => 90_000,
+        2 => 3 * 60_000,
+        3 => 6 * 60_000,
+        _ => 12 * 60_000,
       }
     }
 
@@ -6563,19 +6619,50 @@ impl SessionManager {
     tauri::async_runtime::spawn(async move {
       let mut watches: HashMap<AccountKey, AccountWatch> = HashMap::new();
       let started_ms = now_ms();
+      if let Ok(mut st) = mgr.notify_watch_status.lock() {
+        st.watcher_started_ms = started_ms;
+      }
+      // Izin notifikasi diminta sekarang, saat aplikasi baru dibuka dan
+      // masih di depan. Versi lama hanya memintanya saat pengaturan
+      // disimpan atau tepat saat kabar mau dikirim — dan dialog izin
+      // dari latar belakang ditelan Android, jadi izinnya tidak pernah
+      // diberikan dan semua kabar dibuang senyap.
+      {
+        let mgr_perm = Arc::clone(&mgr);
+        let app_perm = app.clone();
+        tauri::async_runtime::spawn(async move {
+          tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+          let wanted = {
+            let locked = mgr_perm.inner.lock().await;
+            let s = &locked.store.settings;
+            s.reply_notification_enabled && s.muse_account_notifications_enabled
+          };
+          if wanted {
+            mgr_perm.ensure_notification_permission(&app_perm).await;
+          } else {
+            mgr_perm.refresh_notification_permission(&app_perm).await;
+          }
+          mgr_perm.sync_notify_keep_alive(&app_perm).await;
+        });
+      }
       loop {
-        tokio::time::sleep(std::time::Duration::from_millis(TICK_MS)).await;
+        tokio::select! {
+          _ = tokio::time::sleep(std::time::Duration::from_millis(TICK_MS)) => {}
+          _ = mgr.notify_watch_wake.notified() => {}
+        }
+        let force = mgr.notify_watch_force.swap(false, Ordering::SeqCst);
 
         // Satu potret terkunci per tick: pengaturan, akun yang layak, dan
         // konteks dedupe (giliran streaming + persetujuan yang sudah
         // ditampilkan) untuk semuanya sekaligus.
-        let (enabled, accounts) = {
+        let (enabled, keep_alive, accounts, skipped) = {
           let locked = mgr.inner.lock().await;
           let s = &locked.store.settings;
           let enabled = s.muse_account_notifications_enabled
             && (s.reply_notification_enabled || s.reply_sound_enabled);
+          let keep_alive = s.notify_keep_alive_enabled;
           if !enabled {
-            (false, Vec::new())
+            (false, keep_alive, Vec::new(), Vec::new())
           } else {
             let streaming_status = |status: GroupReplyStatus| {
               matches!(
@@ -6586,8 +6673,22 @@ impl SessionManager {
               )
             };
             let mut out = Vec::new();
+            let mut skipped: Vec<NotifyWatchAccountStatus> = Vec::new();
             for acc in &locked.store.accounts {
-              if !acc.provider_id.is_muse() || acc.auth_state != AuthState::Authenticated {
+              if !acc.provider_id.is_muse() {
+                continue;
+              }
+              if acc.auth_state != AuthState::Authenticated {
+                // Kelihatan di panel, bukan hilang begitu saja: akun yang
+                // status masuknya tidak tercatat adalah salah satu cara
+                // pemantau bisa senyap total tanpa jejak.
+                skipped.push(NotifyWatchAccountStatus {
+                  alias: acc.alias.clone(),
+                  uuid: acc.uuid.clone(),
+                  result: "tidak_dipantau".to_string(),
+                  detail: "status masuk akun ini tidak tercatat sebagai sudah masuk; buka akunnya sekali supaya tercatat".to_string(),
+                  ..Default::default()
+                });
                 continue;
               }
               let key = AccountKey {
@@ -6597,8 +6698,18 @@ impl SessionManager {
               if locked.store.pending_cleanup.contains(&key) {
                 continue;
               }
-              let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) else {
-                continue;
+              let proxy = match Self::resolve_account_effective_proxy(&locked.store, acc) {
+                Ok(proxy) => proxy,
+                Err(err) => {
+                  skipped.push(NotifyWatchAccountStatus {
+                    alias: acc.alias.clone(),
+                    uuid: acc.uuid.clone(),
+                    result: "tidak_dipantau".to_string(),
+                    detail: format!("proxy akun tidak bisa dipakai: {err}"),
+                    ..Default::default()
+                  });
+                  continue;
+                }
               };
               // Status pesan di store ikut dihitung, bukan cuma
               // in_flight_protocol_muse: kelanjutan giliran sesudah
@@ -6647,10 +6758,21 @@ impl SessionManager {
                 surfaced,
               ));
             }
-            (true, out)
+            (true, keep_alive, out, skipped)
           }
         };
 
+        if let Ok(mut st) = mgr.notify_watch_status.lock() {
+          st.last_tick_ms = now_ms();
+          st.enabled = enabled;
+          st.keep_alive_enabled = keep_alive;
+          if !enabled {
+            st.accounts.clear();
+            st.note = "pemantau mati: sakelar notifikasi tiap akun, atau popup dan suara dua-duanya, sedang mati".to_string();
+          } else {
+            st.note.clear();
+          }
+        }
         if !enabled {
           watches.clear();
           continue;
@@ -6667,8 +6789,23 @@ impl SessionManager {
             next_due_ms: now_ms().max(started_ms + 10_000 + (index as u64 % 8) * 7_000),
             last_check_started_ms: 0,
             consecutive_failures: 0,
+            rate_limited_until_ms: 0,
+            status: NotifyWatchAccountStatus {
+              alias: alias.clone(),
+              uuid: key.uuid.clone(),
+              result: "belum".to_string(),
+              detail: "menunggu pemeriksaan pertama".to_string(),
+              ..Default::default()
+            },
           });
-          if now_ms() < watch.next_due_ms {
+          watch.status.alias = alias.clone();
+          watch.status.streaming = streaming_now;
+          watch.status.viewing = mgr.mobile_foreground_account().as_ref() == Some(&key);
+          watch.status.next_check_ms = watch.next_due_ms;
+          if now_ms() < watch.rate_limited_until_ms {
+            continue;
+          }
+          if !force && now_ms() < watch.next_due_ms {
             continue;
           }
           let check_started_ms = now_ms();
@@ -6677,12 +6814,17 @@ impl SessionManager {
               .is_some_and(|ts| ts >= watch.last_check_started_ms);
           watch.last_check_started_ms = check_started_ms;
 
-          let cookie_header = mgr
-            .read_protocol_cookie_header_for_key(&app, &key)
-            .await
-            .unwrap_or_default();
+          watch.status.last_check_ms = check_started_ms;
+          let cookie_read = mgr.read_protocol_cookie_header_for_key(&app, &key).await;
+          let cookie_header = cookie_read.clone().unwrap_or_default();
           if cookie_header.trim().is_empty() {
             watch.next_due_ms = now_ms() + EMPTY_COOKIE_RETRY_MS;
+            watch.status.next_check_ms = watch.next_due_ms;
+            watch.status.result = "cookie_kosong".to_string();
+            watch.status.detail = match cookie_read {
+              Err(err) => format!("cookie tersimpan tidak terbaca: {err}"),
+              Ok(_) => "tidak ada cookie tersimpan untuk akun ini; buka akunnya sekali supaya sesinya tersimpan".to_string(),
+            };
             continue;
           }
           let snapshot =
@@ -6693,6 +6835,18 @@ impl SessionManager {
               Err(MuseNotifyFetchError::NeedsAuth(err)) => {
                 eprintln!("[muse-notify] {} sesi tidak berlaku: {err}", key.uuid);
                 watch.next_due_ms = now_ms() + NEEDS_AUTH_RETRY_MS;
+                watch.status.next_check_ms = watch.next_due_ms;
+                watch.status.result = "sesi_tidak_berlaku".to_string();
+                watch.status.detail = format!("{err} — buka akun ini dan masuk lagi bila diminta");
+                continue;
+              }
+              Err(MuseNotifyFetchError::RateLimited(err)) => {
+                eprintln!("[muse-notify] {} dibatasi server: {err}", key.uuid);
+                watch.rate_limited_until_ms = now_ms() + RATE_LIMITED_RETRY_MS;
+                watch.next_due_ms = watch.rate_limited_until_ms;
+                watch.status.next_check_ms = watch.next_due_ms;
+                watch.status.result = "dibatasi".to_string();
+                watch.status.detail = format!("{err} — pemeriksaan akun ini berhenti 30 menit");
                 continue;
               }
               Err(MuseNotifyFetchError::Transient(err)) => {
@@ -6702,12 +6856,44 @@ impl SessionManager {
                   key.uuid, watch.consecutive_failures
                 );
                 watch.next_due_ms = now_ms() + failure_backoff_ms(watch.consecutive_failures);
+                watch.status.next_check_ms = watch.next_due_ms;
+                watch.status.result = "gagal".to_string();
+                watch.status.detail = format!("gagal {}x berturut-turut: {err}", watch.consecutive_failures);
                 continue;
               }
             };
           watch.consecutive_failures = 0;
 
-          let history = parse_history_snapshot(&snapshot.history);
+          let history = snapshot
+            .history
+            .as_ref()
+            .map(parse_history_snapshot)
+            .unwrap_or_else(HistorySnapshot::default);
+          {
+            let partial: Vec<&str> = [
+              snapshot.approvals_error.as_deref(),
+              snapshot.history_error.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            watch.status.messages_read = history.messages.len();
+            watch.status.pending_approvals = snapshot.pending_approvals.len();
+            if let Some(raw) = &snapshot.history {
+              watch.status.shape = history_shape_summary(raw);
+            }
+            if partial.is_empty() {
+              watch.status.result = "ok".to_string();
+              watch.status.detail = if history.messages.is_empty() {
+                "terhubung, tapi tidak ada pesan yang dikenali dari riwayatnya — bentuk responsnya di bawah".to_string()
+              } else {
+                format!("terhubung; {} pesan terbaca", history.messages.len())
+              };
+            } else {
+              watch.status.result = "sebagian".to_string();
+              watch.status.detail = partial.join("; ");
+            }
+          }
           let approvals: Vec<PendingApproval> = snapshot
             .pending_approvals
             .iter()
@@ -6735,6 +6921,12 @@ impl SessionManager {
             } else {
               normal_interval_ms(&key)
             };
+          watch.status.next_check_ms = watch.next_due_ms;
+          watch.status.viewing = mgr.mobile_foreground_account().as_ref() == Some(&key);
+          if !outcome.events.is_empty() {
+            watch.status.notifications_sent += outcome.events.len() as u64;
+            watch.status.last_notification_ms = now_ms();
+          }
 
           let provider_label = resolve_provider(&key.provider_id)
             .map(|s| s.info.short_name)
@@ -6821,6 +7013,15 @@ impl SessionManager {
               .await;
           }
         }
+        // Panel diagnosis membaca potret ini; akun yang dilewati ikut,
+        // supaya "akunku tidak ada di daftar" juga punya penjelasan.
+        if let Ok(mut st) = mgr.notify_watch_status.lock() {
+          let mut rows: Vec<NotifyWatchAccountStatus> =
+            watches.values().map(|w| w.status.clone()).collect();
+          rows.extend(skipped);
+          rows.sort_by(|a, b| a.alias.cmp(&b.alias));
+          st.accounts = rows;
+        }
       }
     });
   }
@@ -6891,15 +7092,167 @@ impl SessionManager {
     self.store_mutation_version.fetch_add(1, Ordering::SeqCst);
   }
 
-  fn send_system_notification(app: &AppHandle, notif_id: i32, title: &str, body: &str) {
+  /// Kirim satu notifikasi sistem dan laporkan hasilnya sebagai teks
+  /// untuk panel diagnosis. Izin TIDAK diminta di sini: jalur ini jalan
+  /// dari latar belakang, Android menelan dialog izin dari sana, dan
+  /// versi lama membuang kabarnya senyap persis karena itu. Izin diminta
+  /// saat aplikasi dibuka dan lewat tombol di pengaturan.
+  fn send_system_notification(app: &AppHandle, notif_id: i32, title: &str, body: &str) -> String {
     use tauri_plugin_notification::{NotificationExt, PermissionState};
     let notif = app.notification();
-    let mut perm = notif.permission_state().unwrap_or(PermissionState::Denied);
-    if matches!(perm, PermissionState::Prompt | PermissionState::PromptWithRationale) {
-      perm = notif.request_permission().unwrap_or(PermissionState::Denied);
+    let perm = notif.permission_state().unwrap_or(PermissionState::Denied);
+    if perm != PermissionState::Granted {
+      return format!(
+        "terhalang izin notifikasi ({}) — kabar \"{title}\" tidak bisa tampil",
+        Self::permission_label(perm)
+      );
     }
-    if perm == PermissionState::Granted {
-      let _ = notif.builder().id(notif_id).title(title).body(body).show();
+    match notif.builder().id(notif_id).title(title).body(body).show() {
+      Ok(()) => format!("terkirim ke sistem: \"{title}\""),
+      Err(err) => format!("sistem menolak notifikasi \"{title}\": {err}"),
+    }
+  }
+
+  fn permission_label(perm: tauri_plugin_notification::PermissionState) -> &'static str {
+    use tauri_plugin_notification::PermissionState;
+    match perm {
+      PermissionState::Granted => "granted",
+      PermissionState::Denied => "denied",
+      PermissionState::Prompt => "prompt",
+      PermissionState::PromptWithRationale => "prompt-with-rationale",
+    }
+  }
+
+  pub async fn refresh_notification_permission(&self, app: &AppHandle) -> String {
+    let app_h = app.clone();
+    let label = tokio::task::spawn_blocking(move || {
+      use tauri_plugin_notification::NotificationExt;
+      app_h
+        .notification()
+        .permission_state()
+        .map(Self::permission_label)
+        .unwrap_or("unknown")
+        .to_string()
+    })
+    .await
+    .unwrap_or_else(|_| "unknown".to_string());
+    if let Ok(mut st) = self.notify_watch_status.lock() {
+      st.permission = label.clone();
+    }
+    label
+  }
+
+  /// Minta izin notifikasi bila belum diputuskan. Hanya dipanggil saat
+  /// aplikasi di depan (baru dibuka, atau tombol di pengaturan).
+  pub async fn ensure_notification_permission(&self, app: &AppHandle) -> String {
+    let app_h = app.clone();
+    let label = tokio::task::spawn_blocking(move || {
+      use tauri_plugin_notification::{NotificationExt, PermissionState};
+      let notif = app_h.notification();
+      let mut perm = notif.permission_state().unwrap_or(PermissionState::Denied);
+      if matches!(perm, PermissionState::Prompt | PermissionState::PromptWithRationale) {
+        perm = notif.request_permission().unwrap_or(PermissionState::Denied);
+      }
+      Self::permission_label(perm).to_string()
+    })
+    .await
+    .unwrap_or_else(|_| "unknown".to_string());
+    if let Ok(mut st) = self.notify_watch_status.lock() {
+      st.permission = label.clone();
+    }
+    label
+  }
+
+  /// Nyalakan/matikan layanan latar Android mengikuti pengaturan, lalu
+  /// catat keadaan sungguhannya (termasuk penghemat baterai) untuk panel.
+  pub async fn sync_notify_keep_alive(&self, app: &AppHandle) {
+    #[cfg(mobile)]
+    {
+      let (wanted, language) = {
+        let locked = self.inner.lock().await;
+        let s = &locked.store.settings;
+        (
+          s.notify_keep_alive_enabled
+            && s.muse_account_notifications_enabled
+            && (s.reply_notification_enabled || s.reply_sound_enabled),
+          match self.ui_language.load(Ordering::Relaxed) {
+            1 => "en",
+            0 => "zh-CN",
+            _ => "id",
+          }
+          .to_string(),
+        )
+      };
+      match crate::platform::mobile::set_notify_keep_alive(app, wanted, &language).await {
+        Ok(state) => {
+          if let Ok(mut st) = self.notify_watch_status.lock() {
+            st.keep_alive_running = state.running;
+            st.battery_unrestricted = state.battery_unrestricted;
+          }
+        }
+        Err(err) => {
+          if let Ok(mut st) = self.notify_watch_status.lock() {
+            st.keep_alive_running = false;
+            st.note = format!("layanan latar tidak bisa diatur: {err}");
+          }
+        }
+      }
+    }
+    #[cfg(not(mobile))]
+    {
+      let _ = app;
+    }
+  }
+
+  pub async fn muse_notify_watch_status(&self, app: &AppHandle) -> NotifyWatchStatus {
+    self.refresh_notification_permission(app).await;
+    #[cfg(mobile)]
+    if let Ok(state) = crate::platform::mobile::notify_keep_alive_state(app).await {
+      if let Ok(mut st) = self.notify_watch_status.lock() {
+        st.keep_alive_running = state.running;
+        st.battery_unrestricted = state.battery_unrestricted;
+      }
+    }
+    self
+      .notify_watch_status
+      .lock()
+      .map(|st| st.clone())
+      .unwrap_or_default()
+  }
+
+  pub fn check_muse_notify_now(&self) {
+    self.notify_watch_force.store(true, Ordering::SeqCst);
+    self.notify_watch_wake.notify_one();
+  }
+
+  pub async fn set_notify_keep_alive_enabled(
+    &self,
+    app: &AppHandle,
+    enabled: bool,
+  ) -> Result<NotifyWatchStatus, String> {
+    {
+      let mut locked = self.inner.lock().await;
+      let previous = locked.store.settings.notify_keep_alive_enabled;
+      locked.store.settings.notify_keep_alive_enabled = enabled;
+      if let Err(err) = save_store_atomic(&locked.store_path, &locked.store) {
+        locked.store.settings.notify_keep_alive_enabled = previous;
+        return Err(err);
+      }
+      self.mark_store_dirty();
+    }
+    self.sync_notify_keep_alive(app).await;
+    Ok(self.muse_notify_watch_status(app).await)
+  }
+
+  pub async fn open_battery_settings(&self, app: &AppHandle) -> Result<(), String> {
+    #[cfg(mobile)]
+    {
+      crate::platform::mobile::open_battery_settings(app).await
+    }
+    #[cfg(not(mobile))]
+    {
+      let _ = app;
+      Err("Pengaturan baterai hanya ada di Android.".to_string())
     }
   }
 
@@ -6990,8 +7343,13 @@ impl SessionManager {
       let app_h = app.clone();
       let title_owned = title;
       let body_owned = body;
+      let mgr_status = Arc::clone(&self.notify_watch_status);
       let _ = tokio::task::spawn_blocking(move || {
-        Self::send_system_notification(&app_h, notif_id, &title_owned, &body_owned);
+        let result = Self::send_system_notification(&app_h, notif_id, &title_owned, &body_owned);
+        if let Ok(mut st) = mgr_status.lock() {
+          st.last_send_ms = now_ms();
+          st.last_send_result = result;
+        }
       });
     }
   }

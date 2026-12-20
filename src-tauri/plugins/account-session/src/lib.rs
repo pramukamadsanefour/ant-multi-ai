@@ -192,6 +192,52 @@ pub async fn set_ui_language(app: &AppHandle, language: &str) -> Result<(), Stri
 }
 
 #[cfg(mobile)]
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotifyKeepAliveState {
+  pub running: bool,
+  pub battery_unrestricted: Option<bool>,
+}
+
+#[cfg(mobile)]
+pub async fn set_notify_keep_alive(
+  app: &AppHandle,
+  enabled: bool,
+  language: &str,
+) -> Result<NotifyKeepAliveState, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async(
+      "setNotifyKeepAlive",
+      serde_json::json!({ "enabled": enabled, "language": language }),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(mobile)]
+pub async fn notify_keep_alive_state(app: &AppHandle) -> Result<NotifyKeepAliveState, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async("notifyKeepAliveState", serde_json::json!({}))
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(mobile)]
+pub async fn open_battery_settings(app: &AppHandle) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<serde_json::Value>("openBatterySettings", serde_json::json!({}))
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(mobile)]
 pub async fn check_capabilities(app: &AppHandle) -> Result<MobileCapabilitiesResponse, String> {
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
   bridge

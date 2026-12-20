@@ -113,8 +113,19 @@ pub struct ObserveOutcome {
   pub wants_quick_recheck: bool,
 }
 
+/// Pemeriksaan senyap berturut-turut yang boleh menahan kumpulan pesan
+/// karena status agen terbaca "bekerja". Riwayat bisa menyimpan
+/// `agent.status` lama tanpa status idle sesudahnya; tanpa batas ini
+/// kumpulan itu tertahan selamanya dan akunnya senyap total.
+const MAX_QUIET_CHECKS_WHILE_WORKING: u32 = 3;
+/// Sama untuk persetujuan tertunda: persetujuan basi di server tidak
+/// boleh membungkam kabar pesan untuk selamanya.
+const MAX_QUIET_CHECKS_WITH_APPROVALS: u32 = 8;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PendingBatch {
+  /// Pemeriksaan senyap berturut-turut sejak pesan terakhir kumpulan ini.
+  quiet_checks: u32,
   /// `true` bila kumpulan ini dimulai saat kami sedang menunggu balasan
   /// atas pesan pengguna. Ditentukan sekali di pesan pertama; gelembung
   /// berikutnya dalam giliran yang sama tidak mengubahnya.
@@ -254,11 +265,13 @@ impl AccountNotifyState {
             match &mut self.pending_batch {
               Some(batch) => {
                 batch.message_count += 1;
+                batch.quiet_checks = 0;
                 batch.last_text = msg.text.clone();
                 batch.last_has_media = msg.has_media;
               }
               None => {
                 self.pending_batch = Some(PendingBatch {
+                  quiet_checks: 0,
                   answers_user_turn: self.awaiting_reply,
                   message_count: 1,
                   last_text: msg.text.clone(),
@@ -275,12 +288,20 @@ impl AccountNotifyState {
       }
     }
 
+    if history_usable && !saw_new_assistant {
+      if let Some(batch) = &mut self.pending_batch {
+        batch.quiet_checks = batch.quiet_checks.saturating_add(1);
+      }
+    }
+    let quiet_checks = self.pending_batch.as_ref().map_or(0, |b| b.quiet_checks);
     let settled = match history.activity {
       Some(AgentActivity::Idle) => true,
-      Some(AgentActivity::Working) => false,
+      // Status "bekerja" hanya menunda, tidak membungkam: riwayat bisa
+      // menyimpan status lama tanpa idle sesudahnya.
+      Some(AgentActivity::Working) => quiet_checks >= MAX_QUIET_CHECKS_WHILE_WORKING,
       None => !saw_new_assistant,
     };
-    if settled && approvals.is_empty() {
+    if settled && (approvals.is_empty() || quiet_checks >= MAX_QUIET_CHECKS_WITH_APPROVALS) {
       if let Some(batch) = self.pending_batch.take() {
         self.awaiting_reply = false;
         events.push(if batch.answers_user_turn {
@@ -370,7 +391,7 @@ fn history_entries(hist_val: &Value) -> Vec<&Value> {
 fn entry_text(entry: &Value) -> String {
   let payload = entry.get("payload").unwrap_or(entry);
   for container in [entry, payload] {
-    for key in ["display_text", "content", "text"] {
+    for key in ["display_text", "content", "text", "body", "markdown", "items", "parts"] {
       match container.get(key) {
         Some(Value::String(s)) if !s.trim().is_empty() => return s.trim().to_string(),
         Some(Value::Array(parts)) => {
@@ -533,8 +554,8 @@ pub fn parse_history_snapshot(hist_val: &Value) -> HistorySnapshot {
       continue;
     }
     let role = match history_entry_role(entry).as_str() {
-      "user" => HistoryRole::User,
-      "assistant" => HistoryRole::Assistant,
+      "user" | "human" => HistoryRole::User,
+      "assistant" | "agent" | "model" => HistoryRole::Assistant,
       _ => continue,
     };
     let text = entry_text(entry);
@@ -576,6 +597,41 @@ pub fn parse_history_snapshot(hist_val: &Value) -> HistorySnapshot {
     });
   }
   HistorySnapshot { messages, activity }
+}
+
+/// Ringkasan bentuk respons riwayat untuk panel diagnosis: hanya nama
+/// kunci, nama event, dan hitungan — tidak pernah isi pesan, cookie,
+/// atau token. Inilah yang membuat parser yang meleset kelihatan dari
+/// tangkapan layar, bukan senyap.
+pub fn history_shape_summary(hist_val: &Value) -> String {
+  let root = hist_val.get("data").unwrap_or(hist_val);
+  let root_keys: Vec<String> = root
+    .as_object()
+    .map(|o| o.keys().take(12).cloned().collect())
+    .unwrap_or_else(|| vec![if hist_val.is_array() { "[larik]".into() } else { "[bukan objek]".into() }]);
+  let entries = history_entries(hist_val);
+  let mut events: Vec<String> = Vec::new();
+  let mut entry_keys: Vec<String> = Vec::new();
+  for entry in entries.iter().take(40) {
+    let name = entry.get("event").or_else(|| entry.get("type")).or_else(|| entry.get("role"))
+      .and_then(|v| v.as_str()).unwrap_or("?").chars().take(40).collect::<String>();
+    if !events.contains(&name) && events.len() < 10 { events.push(name); }
+    if let Some(obj) = entry.as_object() {
+      for k in obj.keys() {
+        if !entry_keys.contains(k) && entry_keys.len() < 14 { entry_keys.push(k.clone()); }
+      }
+    }
+    if let Some(obj) = entry.get("payload").and_then(|v| v.as_object()) {
+      for k in obj.keys() {
+        let k = format!("payload.{k}");
+        if !entry_keys.contains(&k) && entry_keys.len() < 20 { entry_keys.push(k); }
+      }
+    }
+  }
+  format!("kunci akar: {}; {} entri; event: {}; kunci entri: {}",
+    root_keys.join(", "), entries.len(),
+    if events.is_empty() { "-".into() } else { events.join(", ") },
+    if entry_keys.is_empty() { "-".into() } else { entry_keys.join(", ") })
 }
 
 #[cfg(test)]
@@ -1013,5 +1069,53 @@ mod tests {
       ]
     }));
     assert_ne!(twins.messages[0].key, twins.messages[1].key);
+  }
+  #[test]
+  fn a_stale_working_status_only_delays_the_notification() {
+    let mut state = AccountNotifyState::new();
+    state.observe(&hist(vec![user("u1", "hai")]), &[], &ctx());
+    let working = HistorySnapshot {
+      messages: vec![user("u1", "hai"), bot("a1", "beres")],
+      activity: Some(AgentActivity::Working),
+    };
+    // Status lama tanpa idle: ditunda beberapa pemeriksaan senyap,
+    // lalu tetap dikabarkan, bukan senyap selamanya.
+    let mut fired = None;
+    for i in 0..6 {
+      let out = state.observe(&working, &[], &ctx());
+      if !out.events.is_empty() { fired = Some((i, out.events)); break; }
+    }
+    let (i, events) = fired.expect("kumpulan tidak boleh tertahan selamanya");
+    assert!(i >= 2, "tetap menunggu mengendap dulu");
+    assert!(matches!(events.as_slice(), [NotifyEvent::TurnFinished { .. }]));
+  }
+
+  #[test]
+  fn a_stale_pending_approval_does_not_silence_messages_forever() {
+    let mut state = AccountNotifyState::new();
+    state.observe(&hist(vec![bot("a0", "lama")]), &[], &ctx());
+    let later = hist(vec![bot("a0", "lama"), bot("a1", "kabar baru")]);
+    let pending = [approval("ap-basi", "Izin lama")];
+    let mut saw_message_event = false;
+    for _ in 0..12 {
+      let out = state.observe(&later, &pending, &ctx());
+      if out.events.iter().any(|e| matches!(e, NotifyEvent::NewMessages { .. })) {
+        saw_message_event = true; break;
+      }
+    }
+    assert!(saw_message_event);
+  }
+
+  #[test]
+  fn parser_reads_items_and_shape_summary_has_no_content() {
+    let val = serde_json::json!({"data": {"messages": [
+      {"role":"user","items":[{"type":"text","text":"tugas rahasia"}]},
+      {"role":"agent","id":"a1","body":"selesai rahasia"}
+    ]}});
+    let snap = parse_history_snapshot(&val);
+    assert_eq!(snap.messages.len(), 2);
+    let shape = history_shape_summary(&val);
+    assert!(shape.contains("2 entri"));
+    assert!(!shape.contains("rahasia"), "panel diagnosis tidak boleh memuat isi pesan: {shape}");
   }
 }

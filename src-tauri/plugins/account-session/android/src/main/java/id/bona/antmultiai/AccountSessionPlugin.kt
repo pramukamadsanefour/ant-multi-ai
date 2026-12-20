@@ -129,6 +129,12 @@ class UiLanguageArgs {
 }
 
 @InvokeArg
+class NotifyKeepAliveArgs {
+    var enabled: Boolean = false
+    var language: String? = null
+}
+
+@InvokeArg
 class SubscribeEventsArgs {
     lateinit var channel: Channel
 }
@@ -304,6 +310,52 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(SubscribeEventsArgs::class.java)
         AccountSessionCoordinator.setEventChannel(args.channel)
         invoke.resolve(JSObject())
+    }
+
+    private fun keepAliveState(): JSObject = JSObject().apply {
+        put("running", NotifyKeepAliveService.running)
+        NotifyKeepAliveService.batteryUnrestricted(activity)?.let { put("batteryUnrestricted", it) }
+    }
+
+    @Command
+    fun setNotifyKeepAlive(invoke: Invoke) {
+        val args = invoke.parseArgs(NotifyKeepAliveArgs::class.java)
+        args.language?.takeIf { it.isNotBlank() }?.let { AccountSessionLanguage.setLanguage(activity, it) }
+        activity.runOnUiThread {
+            NotifyKeepAliveService.setEnabled(activity, args.enabled)
+            invoke.resolve(keepAliveState())
+        }
+    }
+
+    @Command
+    fun notifyKeepAliveState(invoke: Invoke) {
+        invoke.resolve(keepAliveState())
+    }
+
+    @Command
+    fun openBatterySettings(invoke: Invoke) {
+        activity.runOnUiThread {
+            try {
+                // Daftar penghemat baterai sistem; pengguna yang memutuskan.
+                activity.startActivity(
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                invoke.resolve(JSObject())
+            } catch (_: Throwable) {
+                try {
+                    activity.startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + activity.packageName),
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                    invoke.resolve(JSObject())
+                } catch (t: Throwable) {
+                    invoke.reject(t.message ?: AccountSessionLanguage.text("打不开电池设置", "Couldn't open battery settings", "Pengaturan baterai tidak bisa dibuka"))
+                }
+            }
+        }
     }
 
     @Command

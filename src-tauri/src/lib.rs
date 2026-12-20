@@ -1321,6 +1321,73 @@ async fn test_reply_notification(
 }
 
 #[tauri::command]
+async fn get_muse_notify_watch_status(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<crate::session_manager::NotifyWatchStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以查看通知状态".to_string());
+  }
+  Ok(mgr.muse_notify_watch_status(&app).await)
+}
+
+#[tauri::command]
+async fn check_muse_notify_now(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<crate::session_manager::NotifyWatchStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以检查通知".to_string());
+  }
+  mgr.check_muse_notify_now();
+  // Beri pemantau waktu menyelesaikan pemeriksaan yang baru dibangunkan,
+  // supaya panel langsung menunjukkan hasil yang segar.
+  tokio::time::sleep(std::time::Duration::from_millis(2_500)).await;
+  Ok(mgr.muse_notify_watch_status(&app).await)
+}
+
+#[tauri::command]
+async fn request_notification_permission(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<crate::session_manager::NotifyWatchStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以请求通知权限".to_string());
+  }
+  mgr.ensure_notification_permission(&app).await;
+  Ok(mgr.muse_notify_watch_status(&app).await)
+}
+
+#[tauri::command]
+async fn set_notify_keep_alive(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  enabled: bool,
+) -> Result<crate::session_manager::NotifyWatchStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以修改通知设置".to_string());
+  }
+  mgr.set_notify_keep_alive_enabled(&app, enabled).await
+}
+
+#[tauri::command]
+async fn open_battery_settings(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以打开电池设置".to_string());
+  }
+  mgr.open_battery_settings(&app).await
+}
+
+
+#[tauri::command]
 async fn switch_direct_chat_topic(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3129,6 +3196,11 @@ pub fn run() {
       trigger_quota_sync,
       update_app_settings,
       test_reply_notification,
+      get_muse_notify_watch_status,
+      check_muse_notify_now,
+      request_notification_permission,
+      set_notify_keep_alive,
+      open_battery_settings,
       switch_direct_chat_topic,
       delete_direct_chat_topic,
       save_prompt_template,

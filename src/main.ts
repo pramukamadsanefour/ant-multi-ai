@@ -18051,7 +18051,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void notifyWatchAction(async () => {
       await invoke("test_reply_notification", { enablePopup: true, enableSound: false });
       return invoke<NotifyWatchStatus>("get_muse_notify_watch_status");
-    }, t("Notifikasi uji dikirim ke sistem. Kalau tidak muncul di laci notifikasi, izinnya atau penghemat baterai yang menahannya."));
+    }, t("Notifikasi uji dikirim ke sistem, lengkap dengan detail panjangnya. Buka laci notifikasi lalu ketuk panahnya atau geser notifikasinya ke bawah — detail berparagrafnya harus muncul. Kalau notifikasinya sendiri tidak muncul, izinnya atau penghemat baterai yang menahannya."));
   });
   document.querySelector("#modal-notify-battery-btn")?.addEventListener("click", () => {
     void invoke("open_battery_settings").catch((err) => {

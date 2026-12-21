@@ -85,6 +85,24 @@ class NotifyKeepAliveService : Service() {
                     "Kabar selesai, perlu konfirmasi, dan pesan baru akan disampaikan",
                 ),
             )
+            // Detail terbuka seperti notifikasi lain di aplikasi ini:
+            // chevron tidak boleh membuka ruang kosong, termasuk di
+            // notifikasi permanen yang justru paling sering terlihat.
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    AccountSessionLanguage.text(
+                        "这条低优先级通知只是让应用保持运行，以便检查每个 Muse 账号。" +
+                            "\n\n任务完成、需要确认或有新消息时，Ant 会另外发出通知，并附上完整内容。" +
+                            "\n\n你可以在通知设置里关闭它，但系统之后可能在后台停止应用，检查也会随之停止。",
+                        "This low-priority notification only keeps the app running so it can check each Muse account." +
+                            "\n\nWhen work finishes, a confirmation is needed, or a new message arrives, Ant sends a separate notification with the full text inside." +
+                            "\n\nYou can turn this off in the notification settings, but the system may then stop the app in the background, and the checks stop with it.",
+                        "Notifikasi berprioritas rendah ini hanya menjaga aplikasi tetap hidup supaya bisa memeriksa tiap akun Muse." +
+                            "\n\nSaat pekerjaan selesai, ada konfirmasi yang ditunggu, atau pesan baru masuk, Ant mengirim notifikasi tersendiri dengan isi utuhnya di dalam." +
+                            "\n\nIni bisa dimatikan di pengaturan notifikasi, tapi sistem sesudahnya mungkin menghentikan aplikasi di latar belakang, dan pemeriksaannya ikut berhenti.",
+                    ),
+                ),
+            )
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setShowWhen(false)

@@ -19,6 +19,7 @@
 //! dari id/stempel waktu/hitungan entrinya tetap bisa mengabarkan bahwa
 //! ada yang berubah — senyap total bukan lagi kemungkinan diam-diam.
 
+use crate::notification_text::NotificationMessage;
 use crate::protocol_muse::{history_entries, history_entry_role};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -98,24 +99,16 @@ pub struct ObserveContext {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotifyEvent {
   /// Persetujuan tertunda yang belum pernah dinotif. Beberapa sekaligus
-  /// tetap satu event.
-  ApprovalsNeeded {
-    count: usize,
-    first_summary: String,
-  },
-  /// Balasan atas pesan pengguna sudah mengendap.
-  TurnFinished {
-    message_count: usize,
-    last_text: String,
-    last_has_media: bool,
-  },
+  /// tetap satu event, tapi semua ringkasannya ikut: sampai 0.8 hanya
+  /// yang pertama yang dibawa, jadi detail notifikasinya memang tidak
+  /// punya apa-apa lagi untuk ditampilkan.
+  ApprovalsNeeded { summaries: Vec<String> },
+  /// Balasan atas pesan pengguna sudah mengendap. Semua gelembung
+  /// gilirannya ikut berurutan, bukan cuma yang terakhir.
+  TurnFinished { messages: Vec<NotificationMessage> },
   /// Pesan asisten tanpa pesan pengguna di antaranya (proaktif, jadwal,
   /// atau giliran dari perangkat lain yang awalnya tidak teramati).
-  NewMessages {
-    message_count: usize,
-    last_text: String,
-    last_has_media: bool,
-  },
+  NewMessages { messages: Vec<NotificationMessage> },
   /// Riwayatnya berubah dan sudah mengendap, tapi tidak ada entri yang
   /// dikenali sebagai pesan, jadi isinya tidak bisa dikutip. Ini
   /// pengaman supaya perubahan skema server berikutnya mengabarkan
@@ -149,9 +142,11 @@ struct PendingBatch {
   /// atas pesan pengguna. Ditentukan sekali di pesan pertama; gelembung
   /// berikutnya dalam giliran yang sama tidak mengubahnya.
   answers_user_turn: bool,
-  message_count: usize,
-  last_text: String,
-  last_has_media: bool,
+  /// Semua pesan kumpulan ini, berurutan seperti di riwayat. Dulu
+  /// kumpulan ini hanya mengingat pesan terakhir dan menimpanya tiap
+  /// gelembung baru, jadi gelembung kemajuan dan pesan di tengah
+  /// hilang sebelum notifikasinya sempat dibentuk.
+  messages: Vec<NotificationMessage>,
 }
 
 #[derive(Debug, Default)]
@@ -291,18 +286,16 @@ impl AccountNotifyState {
             }
             match &mut self.pending_batch {
               Some(batch) => {
-                batch.message_count += 1;
                 batch.quiet_checks = 0;
-                batch.last_text = msg.text.clone();
-                batch.last_has_media = msg.has_media;
+                batch
+                  .messages
+                  .push(NotificationMessage::new(msg.text.clone(), msg.has_media));
               }
               None => {
                 self.pending_batch = Some(PendingBatch {
                   quiet_checks: 0,
                   answers_user_turn: self.awaiting_reply,
-                  message_count: 1,
-                  last_text: msg.text.clone(),
-                  last_has_media: msg.has_media,
+                  messages: vec![NotificationMessage::new(msg.text.clone(), msg.has_media)],
                 });
               }
             }
@@ -333,15 +326,11 @@ impl AccountNotifyState {
         self.awaiting_reply = false;
         events.push(if batch.answers_user_turn {
           NotifyEvent::TurnFinished {
-            message_count: batch.message_count,
-            last_text: batch.last_text,
-            last_has_media: batch.last_has_media,
+            messages: batch.messages,
           }
         } else {
           NotifyEvent::NewMessages {
-            message_count: batch.message_count,
-            last_text: batch.last_text,
-            last_has_media: batch.last_has_media,
+            messages: batch.messages,
           }
         });
       }
@@ -423,17 +412,13 @@ impl AccountNotifyState {
       }
       fresh.push(approval);
     }
-    if let Some(first) = fresh.first() {
-      let count = fresh.len();
-      let first_summary = first.summary.clone();
+    if !fresh.is_empty() {
+      let summaries: Vec<String> = fresh.iter().map(|a| a.summary.clone()).collect();
       for approval in fresh {
         self.remember_approval(approval.approval_id.trim());
         self.deferred_approval_ids.remove(approval.approval_id.trim());
       }
-      events.push(NotifyEvent::ApprovalsNeeded {
-        count,
-        first_summary,
-      });
+      events.push(NotifyEvent::ApprovalsNeeded { summaries });
     }
     // Persetujuan yang sudah tidak tertunda tidak perlu diingat sebagai
     // tertahan; yang sudah dinotif tetap diingat supaya tidak berulang.
@@ -926,6 +911,13 @@ mod tests {
     }
   }
 
+  fn msgs(texts: &[&str]) -> Vec<NotificationMessage> {
+    texts
+      .iter()
+      .map(|t| NotificationMessage::new(*t, false))
+      .collect()
+  }
+
   fn approval(id: &str, summary: &str) -> PendingApproval {
     PendingApproval {
       approval_id: id.to_string(),
@@ -948,8 +940,7 @@ mod tests {
     assert_eq!(
       out.events,
       vec![NotifyEvent::ApprovalsNeeded {
-        count: 1,
-        first_summary: "Kirim email".to_string(),
+        summaries: vec!["Kirim email".to_string()],
       }]
     );
     // Pemeriksaan berikutnya dengan isi sama: tidak ada apa-apa lagi.
@@ -991,9 +982,9 @@ mod tests {
     assert_eq!(
       out.events,
       vec![NotifyEvent::TurnFinished {
-        message_count: 2,
-        last_text: "Flyernya jadi".to_string(),
-        last_has_media: false,
+        // Kedua gelembungnya ikut, berurutan: gelembung kemajuan
+        // tidak lagi ditimpa gelembung final.
+        messages: msgs(&["Bona mulai ya", "Flyernya jadi"]),
       }]
     );
     assert!(!out.wants_quick_recheck);
@@ -1029,9 +1020,7 @@ mod tests {
     assert_eq!(
       out.events,
       vec![NotifyEvent::NewMessages {
-        message_count: 1,
-        last_text: "Pengingat: besok semifinal".to_string(),
-        last_has_media: false,
+        messages: msgs(&["Pengingat: besok semifinal"]),
       }]
     );
   }
@@ -1048,7 +1037,10 @@ mod tests {
     assert_eq!(out.events.len(), 1);
     assert!(matches!(
       &out.events[0],
-      NotifyEvent::NewMessages { message_count: 9, last_text, .. } if last_text == "pesan 9"
+      NotifyEvent::NewMessages { messages }
+        if messages.len() == 9
+          && messages.first().is_some_and(|m| m.text == "pesan 1")
+          && messages.last().is_some_and(|m| m.text == "pesan 9")
     ));
   }
 
@@ -1064,8 +1056,8 @@ mod tests {
     assert_eq!(
       out.events,
       vec![NotifyEvent::ApprovalsNeeded {
-        count: 2,
-        first_summary: "Satu".to_string(),
+        // Satu notifikasi, tapi kedua permintaannya ikut.
+        summaries: vec!["Satu".to_string(), "Dua".to_string()],
       }]
     );
     // Masih tertunda: jangan diulang. Yang baru saja yang dinotif.
@@ -1081,8 +1073,7 @@ mod tests {
     assert_eq!(
       out.events,
       vec![NotifyEvent::ApprovalsNeeded {
-        count: 1,
-        first_summary: "Tiga".to_string(),
+        summaries: vec!["Tiga".to_string()],
       }]
     );
   }
@@ -1115,7 +1106,7 @@ mod tests {
     let out = state.observe(&done, &[], &ctx());
     assert!(matches!(
       out.events.as_slice(),
-      [NotifyEvent::TurnFinished { message_count: 2, .. }]
+      [NotifyEvent::TurnFinished { messages }] if messages.len() == 2
     ));
   }
 
@@ -1202,7 +1193,7 @@ mod tests {
     let out = state.observe(&hist(vec![]), &[approval("ap2", "Dua")], &streaming);
     assert!(matches!(
       out.events.as_slice(),
-      [NotifyEvent::ApprovalsNeeded { count: 1, .. }]
+      [NotifyEvent::ApprovalsNeeded { summaries }] if summaries.len() == 1
     ));
   }
 
@@ -1221,8 +1212,7 @@ mod tests {
     assert_eq!(
       out.events,
       vec![NotifyEvent::ApprovalsNeeded {
-        count: 1,
-        first_summary: "Izin".to_string(),
+        summaries: vec!["Izin".to_string()],
       }]
     );
     assert!(state.observe(&seen, &[], &ctx()).events.is_empty());
@@ -1291,7 +1281,7 @@ mod tests {
     let out = state.observe(&more, &[], &ctx());
     assert!(matches!(
       out.events.as_slice(),
-      [NotifyEvent::NewMessages { message_count: 1, .. }]
+      [NotifyEvent::NewMessages { messages }] if messages.len() == 1
     ));
   }
 
@@ -1454,5 +1444,43 @@ mod tests {
     assert_eq!(fired, 1, "sekali sesudah mengendap, tidak berulang");
     // Keadaan yang sama terus tidak mengabarkan apa-apa lagi.
     assert!(state.observe(&parse_history_snapshot(&after), &[], &ctx()).events.is_empty());
+  }
+  #[test]
+  fn a_batch_gathered_over_several_checks_keeps_every_bubble_whole() {
+    // Inti perbaikan 0.9 di sisi pemantau: gelembung datang di
+    // pemeriksaan yang berbeda-beda, salah satunya cuma lampiran, dan
+    // yang final jauh melewati 80 karakter. Event-nya harus membawa
+    // ketiganya utuh — pemotongan untuk tampilan urusan
+    // `notification_text`, bukan urusan pengumpulnya.
+    let mut state = AccountNotifyState::new();
+    state.observe(&hist(vec![user("u1", "buatkan flyernya")]), &[], &ctx());
+    let long = format!("Flyernya jadi, kakak.\n\n{}", "Rinciannya panjang. ".repeat(30));
+    let mut picture = bot("a2", "");
+    picture.has_media = true;
+    let stages = [
+      vec![user("u1", "buatkan flyernya"), bot("a1", "Bona mulai ya")],
+      vec![
+        user("u1", "buatkan flyernya"),
+        bot("a1", "Bona mulai ya"),
+        picture.clone(),
+      ],
+      vec![
+        user("u1", "buatkan flyernya"),
+        bot("a1", "Bona mulai ya"),
+        picture,
+        bot("a3", &long),
+      ],
+    ];
+    for stage in &stages {
+      assert!(state.observe(&hist(stage.clone()), &[], &ctx()).events.is_empty());
+    }
+    let out = state.observe(&hist(stages[2].clone()), &[], &ctx());
+    let [NotifyEvent::TurnFinished { messages }] = out.events.as_slice() else {
+      panic!("harusnya satu kabar selesai: {:?}", out.events);
+    };
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[0].text, "Bona mulai ya");
+    assert!(messages[1].text.is_empty() && messages[1].has_media);
+    assert_eq!(messages[2].text, long, "teks finalnya tidak boleh dipotong di sumber");
   }
 }

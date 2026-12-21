@@ -1,6 +1,7 @@
 use crate::group_transport;
 use crate::group_transport::ResolvedMemberTransport;
 use crate::note_agent;
+use crate::notification_text::{self, NotificationMessage, NotificationText};
 use crate::platform::{self, current_platform_name, ProxyTestResult};
 use crate::providers::{
   all_provider_infos, classify_top_level_url, is_verified_callback_origin, resolve_provider,
@@ -1519,6 +1520,7 @@ __MAAM_AUTO_APPROVE_WATCHER__
         seq: 0,
         poppedSeq: 0,
         snippet: '',
+        detail: '',
         pending: false,
         sentAt: 0,
         sentNorm: '',
@@ -1574,10 +1576,10 @@ __MAAM_AUTO_APPROVE_WATCHER__
         if (nt.length >= 6 && state.sentNorm.includes(nt) && state.sentNorm.length <= nt.length + 24) return true;
         return false;
       };
-      const extractLastAssistantSnippet = () => {
+      const extractLastAssistant = () => {
         try {
           const root = document.querySelector('main, [role="main"]') || document.body;
-          if (!root) return '';
+          if (!root) return null;
           const sels = '[data-message-author-role="assistant"], [data-role="assistant"], [data-testid*="assistant" i], [data-message-author-role], [data-role], [data-testid="message-bubble"], [data-testid="message-text"], [data-testid*="response" i], [data-testid*="turn" i], article, [class*="markdown" i], [class*="prose" i]';
           const nodes = Array.from(root.querySelectorAll(sels));
           for (let i = nodes.length - 1; i >= 0; i--) {
@@ -1586,13 +1588,24 @@ __MAAM_AUTO_APPROVE_WATCHER__
             if (el.closest && el.closest('nav, aside, header, footer, form, [data-message-author-role="user"], [data-role="user"]')) continue;
             const roleAttr = (el.getAttribute('data-message-author-role') || el.getAttribute('data-role') || '').toLowerCase();
             if (roleAttr === 'user') continue;
-            const txt = normText(el.innerText || el.textContent || '');
+            const raw = String(el.innerText || el.textContent || '');
+            const txt = normText(raw);
             if (!txt || txt.length < 2) continue;
             if (isSameAsSent(txt)) continue;
-            return txt.slice(0, 120);
+            // Cuplikan 120 karakter tetap yang dibandingkan antar
+            // pemeriksaan (baseline, "sama dengan yang dikirim"), tapi
+            // teks utuhnya ikut dibawa untuk detail notifikasi.
+            // innerText menjaga baris baru paragraf dan daftarnya;
+            // batas di sini cuma pengaman ukuran, perapian dan batas
+            // akhirnya urusan Rust.
+            return { snippet: txt.slice(0, 120), detail: raw.trim().slice(0, 8000) };
           }
         } catch (_) {}
-        return '';
+        return null;
+      };
+      const extractLastAssistantSnippet = () => {
+        const found = extractLastAssistant();
+        return found ? found.snippet : '';
       };
       const isPageBusy = () => {
         try {
@@ -1725,12 +1738,15 @@ __MAAM_AUTO_APPROVE_WATCHER__
             state.busyGoneAt = 0;
             return;
           }
-          const curSnap = extractLastAssistantSnippet();
+          const cur = extractLastAssistant();
+          const curSnap = cur ? cur.snippet : '';
           if (state.sawBusy) {
             if (!state.busyGoneAt) state.busyGoneAt = now;
             if (now - state.busyGoneAt >= 1200 && now - state.lastMutAt >= 900) {
               state.seq += 1;
-              state.snippet = (curSnap && !isSameAsSent(curSnap)) ? curSnap : '网页会话收到新回复';
+              const usable = curSnap && !isSameAsSent(curSnap);
+              state.snippet = usable ? curSnap : '网页会话收到新回复';
+              state.detail = usable ? cur.detail : '';
               state.pending = false;
             }
             return;
@@ -1738,6 +1754,7 @@ __MAAM_AUTO_APPROVE_WATCHER__
           if (curSnap && curSnap !== state.baselineSnap && !isSameAsSent(curSnap) && now - state.sentAt >= 2000 && now - state.lastMutAt >= 1600) {
             state.seq += 1;
             state.snippet = curSnap;
+            state.detail = cur.detail;
             state.pending = false;
           }
         } catch (_) {}
@@ -1746,7 +1763,7 @@ __MAAM_AUTO_APPROVE_WATCHER__
       window.__maamPopWebReply = () => {
         if (state.seq > state.poppedSeq) {
           state.poppedSeq = state.seq;
-          return { seq: state.seq, snippet: state.snippet || '网页会话收到新回复' };
+          return { seq: state.seq, snippet: state.snippet || '网页会话收到新回复', detail: state.detail || '' };
         }
         return null;
       };
@@ -6484,19 +6501,38 @@ impl SessionManager {
             if seq == 0 {
               continue;
             }
-            let snippet = val
-              .get("snippet")
+            let language = mgr.ui_language.load(Ordering::Relaxed);
+            // Cuplikan dari JS cuma untuk deteksi perubahan; yang
+            // dinotif teks utuhnya. Penanda Mandarin dari JS berarti
+            // "tidak terbaca", bukan teks untuk ditampilkan.
+            let full = val
+              .get("detail")
               .and_then(|v| v.as_str())
               .map(str::trim)
-              .filter(|s| !s.is_empty())
-              .unwrap_or_else(|| mgr.notification_text("网页会话收到新回复", "New reply in the web session", "Balasan baru di sesi web"))
-              .to_string();
+              .filter(|t| !t.is_empty())
+              .or_else(|| {
+                val.get("snippet")
+                  .and_then(|v| v.as_str())
+                  .map(str::trim)
+                  .filter(|t| !t.is_empty() && *t != "网页会话收到新回复")
+              });
+            let text = match full {
+              Some(full) => notification_text::reply_text(
+                &[NotificationMessage::new(full, false)],
+                language,
+              ),
+              None => NotificationText::simple(mgr.notification_text(
+                "网页会话收到新回复",
+                "New reply in the web session",
+                "Balasan baru di sesi web",
+              )),
+            };
             mgr
               .notify_ai_reply(
                 &app,
                 "direct",
                 format!("{short_name} · {alias}"),
-                snippet,
+                text,
                 Some(key.provider_id.as_str().to_string()),
                 Some(key.uuid.clone()),
                 None,
@@ -6521,23 +6557,6 @@ impl SessionManager {
       .lock()
       .ok()
       .and_then(|slot| slot.clone())
-  }
-
-  /// Isi notifikasi persetujuan. Ringkasan dari server dipakai apa adanya,
-  /// kecuali ringkasan bawaan berbahasa Mandarin dari
-  /// `build_muse_approval_request`, yang tidak boleh tampil untuk id/en.
-  fn approval_notification_body(&self, summary: &str) -> String {
-    let trimmed = summary.trim();
-    if trimmed.is_empty() || trimmed == "Muse 请求授权确认" {
-      return self
-        .notification_text(
-          "需要授权或输入确认信息以继续",
-          "Approval or additional information is required.",
-          "Perlu persetujuan atau informasi tambahan untuk melanjutkan.",
-        )
-        .to_string();
-    }
-    trimmed.chars().take(120).collect()
   }
 
   /// Pemantau notifikasi tiap akun Muse, khusus mobile.
@@ -6943,83 +6962,27 @@ impl SessionManager {
             .unwrap_or_else(|| key.provider_id.as_str().to_string());
           let language = mgr.ui_language.load(Ordering::Relaxed);
           for event in outcome.events {
-            let body = match event {
-              NotifyEvent::ApprovalsNeeded {
-                count,
-                first_summary,
-              } => {
-                let summary = mgr.approval_notification_body(&first_summary);
-                if count > 1 {
-                  match language {
-                    1 => format!("{count} approvals are waiting for you, including: {summary}"),
-                    2 => format!(
-                      "Ada {count} permintaan konfirmasi menunggu Anda, salah satunya: {summary}"
-                    ),
-                    _ => format!("有 {count} 项确认等待处理，其中一项：{summary}"),
-                  }
-                } else {
-                  match language {
-                    1 => format!("Your confirmation is needed: {summary}"),
-                    2 => format!("Perlu konfirmasi Anda: {summary}"),
-                    _ => format!("需要你确认：{summary}"),
-                  }
-                }
+            // Event-nya membawa isi utuh (semua pesan kumpulannya,
+            // semua ringkasan persetujuan); cuplikan dan detailnya
+            // disusun satu tempat di `notification_text`.
+            let text = match &event {
+              NotifyEvent::ApprovalsNeeded { summaries } => {
+                notification_text::approvals_text(summaries, language, true)
               }
-              NotifyEvent::TurnFinished {
-                message_count,
-                last_text,
-                last_has_media,
-              } => {
-                let preview =
-                  Self::format_notification_preview(&last_text, last_has_media, language);
-                if message_count > 1 {
-                  match language {
-                    1 => format!("Finished — {message_count} new messages, latest: {preview}"),
-                    2 => {
-                      format!("Selesai mengerjakan — {message_count} pesan baru, terakhir: {preview}")
-                    }
-                    _ => format!("已完成——{message_count} 条新消息，最新：{preview}"),
-                  }
-                } else {
-                  match language {
-                    1 => format!("Finished: {preview}"),
-                    2 => format!("Selesai mengerjakan: {preview}"),
-                    _ => format!("已完成：{preview}"),
-                  }
-                }
+              NotifyEvent::TurnFinished { messages } => {
+                notification_text::turn_finished_text(messages, language)
               }
-              NotifyEvent::NewMessages {
-                message_count,
-                last_text,
-                last_has_media,
-              } => {
-                let preview =
-                  Self::format_notification_preview(&last_text, last_has_media, language);
-                if message_count > 1 {
-                  match language {
-                    1 => format!("{message_count} new messages, latest: {preview}"),
-                    2 => format!("{message_count} pesan baru, terakhir: {preview}"),
-                    _ => format!("{message_count} 条新消息，最新：{preview}"),
-                  }
-                } else {
-                  match language {
-                    1 => format!("New message: {preview}"),
-                    2 => format!("Pesan baru: {preview}"),
-                    _ => format!("新消息：{preview}"),
-                  }
-                }
+              NotifyEvent::NewMessages { messages } => {
+                notification_text::new_messages_text(messages, language)
               }
-              NotifyEvent::ActivityChanged => match language {
-                1 => "There is new activity in this chat".to_string(),
-                _ => "Ada aktivitas baru di chat ini".to_string(),
-              },
+              NotifyEvent::ActivityChanged => notification_text::activity_text(language),
             };
             mgr
               .notify_ai_reply(
                 &app,
                 "direct",
                 format!("{provider_label} · {alias}"),
-                body,
+                text,
                 Some(key.provider_id.as_str().to_string()),
                 Some(key.uuid.clone()),
                 None,
@@ -7072,28 +7035,6 @@ impl SessionManager {
     }
   }
 
-  fn format_notification_preview(content: &str, has_media: bool, language: u8) -> String {
-    let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    let trimmed = collapsed.trim();
-    if trimmed.is_empty() {
-      return match (has_media, language) {
-        (true, 1) => "[Image or attachment received]",
-        (false, 1) => "New reply received",
-        (true, 2) => "[Gambar atau lampiran diterima]",
-        (false, 2) => "Balasan baru diterima",
-        (true, _) => "[收到图片/附件回复]",
-        (false, _) => "收到新回复",
-      }.to_string();
-    }
-    let mut chars = trimmed.chars();
-    let head: String = chars.by_ref().take(80).collect();
-    if chars.next().is_some() {
-      format!("{head}…")
-    } else {
-      head
-    }
-  }
-
   pub fn take_notification_target(&self, id: i32) -> Option<NotificationClickTarget> {
     self
       .notification_targets
@@ -7111,7 +7052,12 @@ impl SessionManager {
   /// dari latar belakang, Android menelan dialog izin dari sana, dan
   /// versi lama membuang kabarnya senyap persis karena itu. Izin diminta
   /// saat aplikasi dibuka dan lewat tombol di pengaturan.
-  fn send_system_notification(app: &AppHandle, notif_id: i32, title: &str, body: &str) -> String {
+  fn send_system_notification(
+    app: &AppHandle,
+    notif_id: i32,
+    title: &str,
+    text: &NotificationText,
+  ) -> String {
     use tauri_plugin_notification::{NotificationExt, PermissionState};
     let notif = app.notification();
     let perm = notif.permission_state().unwrap_or(PermissionState::Denied);
@@ -7121,10 +7067,43 @@ impl SessionManager {
         Self::permission_label(perm)
       );
     }
-    match notif.builder().id(notif_id).title(title).body(body).show() {
+    match Self::show_system_notification(app, notif_id, title, text) {
       Ok(()) => format!("terkirim ke sistem: \"{title}\""),
       Err(err) => format!("sistem menolak notifikasi \"{title}\": {err}"),
     }
+  }
+
+  /// Satu-satunya tempat yang menyentuh builder plugin, supaya tidak
+  /// ada jalur yang tertinggal tanpa detail.
+  ///
+  /// `large_body` adalah seluruh perbaikan 0.9 di sisi pengiriman: di
+  /// Kotlin plugin ia menjadi `NotificationCompat.BigTextStyle`, dan
+  /// itulah yang dibuka chevron / geseran ke bawah. Sampai 0.8 kami
+  /// hanya mengirim judul dan cuplikan, jadi sistem menggambar
+  /// chevron-nya tapi tidak punya apa-apa untuk ditampilkan di
+  /// baliknya. BigTextStyle, bukan InboxStyle, karena pesan Muse itu
+  /// paragraf berbaris baru dan InboxStyle memotong tiap baris jadi
+  /// satu baris tampilan; MessagingStyle tidak didukung plugin ini.
+  /// Di desktop plugin mengabaikan `large_body` dan menampilkan
+  /// cuplikannya, seperti sebelumnya.
+  fn show_system_notification(
+    app: &AppHandle,
+    notif_id: i32,
+    title: &str,
+    text: &NotificationText,
+  ) -> Result<(), tauri_plugin_notification::Error> {
+    use tauri_plugin_notification::NotificationExt;
+    let mut builder = app
+      .notification()
+      .builder()
+      .id(notif_id)
+      .title(title)
+      .body(&text.body)
+      .large_body(&text.detail);
+    if let Some(summary) = &text.summary {
+      builder = builder.summary(summary);
+    }
+    builder.show()
   }
 
   fn permission_label(perm: tauri_plugin_notification::PermissionState) -> &'static str {
@@ -7276,7 +7255,7 @@ impl SessionManager {
     app: &AppHandle,
     kind: &str,
     title: String,
-    body: String,
+    text: NotificationText,
     provider_id: Option<String>,
     account_uuid: Option<String>,
     group_id: Option<String>,
@@ -7325,7 +7304,9 @@ impl SessionManager {
     let payload = AiReplyNotificationPayload {
       kind: kind.to_string(),
       title: title.clone(),
-      body: body.clone(),
+      // Peristiwa dalam aplikasi cuma mengurus tanda belum dibaca dan
+      // suara, jadi cuplikannya cukup; detail utuhnya untuk sistem.
+      body: text.body.clone(),
       provider_id: provider_id.clone(),
       account_uuid: account_uuid.clone(),
       group_id: group_id.clone(),
@@ -7356,10 +7337,10 @@ impl SessionManager {
       }
       let app_h = app.clone();
       let title_owned = title;
-      let body_owned = body;
+      let text_owned = text;
       let mgr_status = Arc::clone(&self.notify_watch_status);
       let _ = tokio::task::spawn_blocking(move || {
-        let result = Self::send_system_notification(&app_h, notif_id, &title_owned, &body_owned);
+        let result = Self::send_system_notification(&app_h, notif_id, &title_owned, &text_owned);
         if let Ok(mut st) = mgr_status.lock() {
           st.last_send_ms = now_ms();
           st.last_send_result = result;
@@ -7396,7 +7377,7 @@ impl SessionManager {
         app,
         "direct",
         format!("{provider_label} · {alias}"),
-        message.to_string(),
+        NotificationText::simple(message),
         Some(key.provider_id.as_str().to_string()),
         Some(key.uuid.clone()),
         None,
@@ -7506,7 +7487,10 @@ impl SessionManager {
       ).to_string());
     }
     let title = self.notification_text("Ant Multi AI · 通知测试", "Ant Multi AI · Test notification", "Ant Multi AI · Notifikasi uji");
-    let body = self.notification_text("AI 回复通知已启用", "AI reply notifications are enabled.", "Notifikasi balasan AI aktif.");
+    // Detailnya sengaja panjang dan berparagraf: tombol uji ini cara
+    // tercepat membuktikan chevron benar-benar membuka isi, tanpa
+    // menunggu Muse menjawab dulu.
+    let text = notification_text::test_text(self.ui_language.load(Ordering::Relaxed));
     let permission_error = self.notification_text(
       "系统通知权限未授予，请在系统设置中允许「Ant Multi AI」发送通知",
       "Allow notifications for Ant Multi AI in your system settings.",
@@ -7517,7 +7501,7 @@ impl SessionManager {
     let payload = AiReplyNotificationPayload {
       kind: "test".to_string(),
       title: title.to_string(),
-      body: body.to_string(),
+      body: text.body.clone(),
       provider_id: None,
       account_uuid: None,
       group_id: None,
@@ -7530,6 +7514,11 @@ impl SessionManager {
 
     if enable_popup {
       let app_h = app.clone();
+      // Id sendiri, bukan bawaan plugin: uji berulang menumpuk jadi
+      // grup seperti kabar sungguhan, jadi chevron anak grupnya ikut
+      // teruji. Tanpa target ketukan, jadi ketukannya cuma membuka
+      // aplikasi.
+      let notif_id = self.notification_seq.fetch_add(1, Ordering::SeqCst);
       tokio::task::spawn_blocking(move || -> Result<(), String> {
         use tauri_plugin_notification::{NotificationExt, PermissionState};
         let notif = app_h.notification();
@@ -7540,11 +7529,7 @@ impl SessionManager {
         if perm != PermissionState::Granted {
           return Err(permission_error.to_string());
         }
-        notif
-          .builder()
-          .title(title)
-          .body(body)
-          .show()
+        Self::show_system_notification(&app_h, notif_id, title, &text)
           .map_err(|e| format!("{send_error}: {e}"))
       })
       .await
@@ -12334,7 +12319,7 @@ impl SessionManager {
       provider_id: ProviderId::cue(),
       uuid: uuid.to_string(),
     };
-    let (snap_opt, notify_msg) = {
+    let (snap_opt, notify_title, notify_messages) = {
       let mut locked = self.inner.lock().await;
       let Some(acc) = locked
         .store
@@ -12383,7 +12368,10 @@ impl SessionManager {
       };
 
       let mut dirty = false;
-      let mut notify_msg: Option<(String, String)> = None;
+      // Semua pesan asisten yang baru masuk sinkronisasi ini, bukan
+      // cuma yang terakhir menimpa sisanya seperti sebelumnya.
+      let mut notify_title: Option<String> = None;
+      let mut notify_messages: Vec<NotificationMessage> = Vec::new();
       let chat = &mut locked.store.cue_direct_chats[pos];
       if let Some(tu) = thread_url.filter(|s| !s.trim().is_empty()) {
         if chat.thread_url.as_deref() != Some(tu.as_str()) {
@@ -12505,11 +12493,12 @@ impl SessionManager {
                 .map(|u| u.created_at_ms)
                 .unwrap_or(0);
               if m.created_at_ms == 0 || m.created_at_ms + 5_000 >= prev_user_ts {
-                let preview = Self::format_notification_preview(
-                  &clean_text, !media.is_empty(), self.ui_language.load(Ordering::Relaxed),
-                );
                 if !clean_text.is_empty() || !media.is_empty() {
-                  notify_msg = Some((format!("Cue · {alias}"), preview));
+                  notify_title = Some(format!("Cue · {alias}"));
+                  notify_messages.push(NotificationMessage::new(
+                    clean_text.clone(),
+                    !media.is_empty(),
+                  ));
                 }
                 let target = &mut chat.messages[err_idx];
                 target.status = GroupReplyStatus::Done;
@@ -12528,10 +12517,9 @@ impl SessionManager {
             && m.role == "assistant"
             && (!clean_text.is_empty() || !media.is_empty())
           {
-            let preview = Self::format_notification_preview(
-              &clean_text, !media.is_empty(), self.ui_language.load(Ordering::Relaxed),
-            );
-            notify_msg = Some((format!("Cue · {alias}"), preview));
+            notify_title = Some(format!("Cue · {alias}"));
+            notify_messages
+              .push(NotificationMessage::new(clean_text.clone(), !media.is_empty()));
           }
 
           let created_at_ms = if m.created_at_ms > 0 { m.created_at_ms } else { now_ms() };
@@ -12585,18 +12573,21 @@ impl SessionManager {
         return;
       }
       self.mark_store_dirty();
-      (Some(Self::snapshot_from_locked(&locked)), notify_msg)
+      (Some(Self::snapshot_from_locked(&locked)), notify_title, notify_messages)
     };
 
     if let Some(snap) = snap_opt {
       self.emit_snapshot(app, &snap);
-      if let Some((title, body)) = notify_msg {
+      if let Some(title) = notify_title.filter(|_| !notify_messages.is_empty()) {
         self
           .notify_ai_reply(
             app,
             "direct",
             title,
-            body,
+            notification_text::reply_text(
+              &notify_messages,
+              self.ui_language.load(Ordering::Relaxed),
+            ),
             Some("cue".to_string()),
             Some(uuid.to_string()),
             None,
@@ -14960,25 +14951,30 @@ impl SessionManager {
         // Sama seperti grup: giliran yang terblokir menunggu persetujuan
         // justru yang paling perlu diketahui pengguna, dan sebelumnya
         // chat langsung native diam saja di titik ini.
-        let body = self.approval_notification_body(
-          msg
+        let text = notification_text::approvals_text(
+          &[msg
             .pending_approval
             .as_ref()
-            .map(|a| a.summary.as_str())
-            .unwrap_or_default(),
+            .map(|a| a.summary.clone())
+            .unwrap_or_default()],
+          self.ui_language.load(Ordering::Relaxed),
+          false,
         );
         let suffix =
           self.notification_text("（待确认）", " (approval required)", " (perlu persetujuan)");
-        Some((format!("{provider_label} · {display_alias}{suffix}"), body))
+        Some((format!("{provider_label} · {display_alias}{suffix}"), text))
       } else if prev_status != GroupReplyStatus::Done
         && status == GroupReplyStatus::Done
         && msg.role == "assistant"
         && has_content
       {
-        let preview = Self::format_notification_preview(
-          &msg.content, !msg.media.is_empty(), self.ui_language.load(Ordering::Relaxed),
+        // Isi utuhnya, bukan cuplikannya: pemotongan untuk keadaan
+        // tertutup urusan `notification_text`.
+        let text = notification_text::reply_text(
+          &[NotificationMessage::new(msg.content.clone(), !msg.media.is_empty())],
+          self.ui_language.load(Ordering::Relaxed),
         );
-        Some((format!("{provider_label} · {display_alias}"), preview))
+        Some((format!("{provider_label} · {display_alias}"), text))
       } else {
         None
       };
@@ -15055,13 +15051,13 @@ impl SessionManager {
       (Self::snapshot_from_locked(&locked), notify_info)
     };
     self.emit_snapshot(app, &snap);
-    if let Some((title, body)) = notify_info {
+    if let Some((title, text)) = notify_info {
       self
         .notify_ai_reply(
           app,
           "direct",
           title,
-          body,
+          text,
           Some(provider_id.as_str().to_string()),
           Some(account_uuid.to_string()),
           None,
@@ -30352,23 +30348,26 @@ impl SessionManager {
         && status == GroupReplyStatus::WaitingApproval
         && m.role == "assistant"
       {
-        let body = self.approval_notification_body(
-          m.pending_approval
+        let text = notification_text::approvals_text(
+          &[m.pending_approval
             .as_ref()
-            .map(|a| a.summary.as_str())
-            .unwrap_or_default(),
+            .map(|a| a.summary.clone())
+            .unwrap_or_default()],
+          self.ui_language.load(Ordering::Relaxed),
+          false,
         );
         let status = self.notification_text("（待确认）", " (approval required)", " (perlu persetujuan)");
-        Some((format!("{group_name} · {}{status}", m.sender_name), body))
+        Some((format!("{group_name} · {}{status}", m.sender_name), text))
       } else if prev_status != GroupReplyStatus::Done
         && status == GroupReplyStatus::Done
         && m.role == "assistant"
         && has_content
       {
-        let preview = Self::format_notification_preview(
-          &m.content, !m.media.is_empty(), self.ui_language.load(Ordering::Relaxed),
+        let text = notification_text::reply_text(
+          &[NotificationMessage::new(m.content.clone(), !m.media.is_empty())],
+          self.ui_language.load(Ordering::Relaxed),
         );
-        Some((format!("{group_name} · {}", m.sender_name), preview))
+        Some((format!("{group_name} · {}", m.sender_name), text))
       } else {
         None
       };
@@ -30400,13 +30399,13 @@ impl SessionManager {
 
     if let Some(snap) = snap_opt {
       self.emit_snapshot(app, &snap);
-      if let Some((title, body)) = notify_info {
+      if let Some((title, text)) = notify_info {
         self
           .notify_ai_reply(
             app,
             "group",
             title,
-            body,
+            text,
             None,
             None,
             Some(group_id.to_string()),
@@ -32720,7 +32719,10 @@ impl SessionManager {
         let mut should_stop = false;
         let mut emitted_snap: Option<ManagerSnapshot> = None;
         let mut push_events: Vec<(String, crate::self_hosted_sync::SyncEventPayload)> = Vec::new();
-        let mut notify_info: Option<(String, String)> = None;
+        // Dulu hanya pesan baru pertama yang dinotif, dan itu pun
+        // cuplikannya; sekarang semuanya ikut satu notifikasi.
+        let mut notify_title: Option<String> = None;
+        let mut notify_messages: Vec<NotificationMessage> = Vec::new();
 
         let processed = {
           let mut out = Vec::with_capacity(snap.messages.len());
@@ -32814,14 +32816,8 @@ impl SessionManager {
                   note_actions: Vec::new(),
                   reply_to_id: None,
                 };
-                if notify_info.is_none() {
-                  let preview = Self::format_notification_preview(
-                    &clean_text,
-                    false,
-                    mgr.ui_language.load(Ordering::Relaxed),
-                  );
-                  notify_info = Some((format!("Dot · {alias}"), preview));
-                }
+                notify_title = Some(format!("Dot · {alias}"));
+                notify_messages.push(NotificationMessage::new(clean_text.clone(), false));
                 push_events.push((
                   msg_id,
                   crate::self_hosted_sync::SyncEventPayload::DirectMessageUpsert {
@@ -32868,13 +32864,16 @@ impl SessionManager {
         if let Some(snap_out) = emitted_snap {
           mgr.emit_snapshot(&app_h, &snap_out);
         }
-        if let Some((title, body)) = notify_info {
+        if let Some(title) = notify_title.filter(|_| !notify_messages.is_empty()) {
           mgr
             .notify_ai_reply(
               &app_h,
               "direct",
               title,
-              body,
+              notification_text::reply_text(
+                &notify_messages,
+                mgr.ui_language.load(Ordering::Relaxed),
+              ),
               Some(key.provider_id.as_str().to_string()),
               Some(key.uuid.clone()),
               None,
@@ -38790,22 +38789,6 @@ mod tests {
 
     drop(locked);
     let _ = std::fs::remove_dir_all(&temp_dir);
-  }
-
-  #[test]
-  fn format_notification_preview_truncates_and_handles_media() {
-    assert_eq!(
-      SessionManager::format_notification_preview("  第一行\n\n第二行  ", false, 0),
-      "第一行 第二行"
-    );
-    assert_eq!(
-      SessionManager::format_notification_preview("   ", true, 0),
-      "[收到图片/附件回复]"
-    );
-    let long = "啊".repeat(90);
-    let out = SessionManager::format_notification_preview(&long, false, 0);
-    assert_eq!(out.chars().count(), 81);
-    assert!(out.ends_with('…'));
   }
 
   #[cfg(desktop)]

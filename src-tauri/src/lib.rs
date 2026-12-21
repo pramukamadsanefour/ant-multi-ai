@@ -10,6 +10,7 @@ mod mcp_bridge;
 #[cfg_attr(desktop, allow(dead_code))]
 mod muse_notify_watch;
 mod note_agent;
+mod notification_text;
 mod platform;
 mod protocol_client;
 mod protocol_cue;

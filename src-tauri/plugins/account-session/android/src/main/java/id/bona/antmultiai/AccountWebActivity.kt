@@ -4,6 +4,9 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.MutableContextWrapper
 import android.content.pm.PackageManager
@@ -16,6 +19,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.os.PersistableBundle
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.Base64
 import android.util.TypedValue
@@ -51,8 +56,10 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
@@ -66,9 +73,15 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
 import java.net.URLDecoder
+import java.lang.ref.WeakReference
+import java.util.Collections
 import java.util.UUID
+import java.util.WeakHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 class AccountWebActivity : AppCompatActivity() {
 
@@ -107,6 +120,7 @@ class AccountWebActivity : AppCompatActivity() {
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val probeExecutor = Executors.newCachedThreadPool()
     private val activeSessionGeneration = AtomicLong(1L)
+    private val lastShareCopyActionAtMs = AtomicLong(0L)
     private val blobLock = Any()
     private val pendingBlobTokens = HashMap<String, BlobInitMeta>()
     private val activeBlobSessions = HashMap<String, BlobTransferSession>()
@@ -557,6 +571,308 @@ class AccountWebActivity : AppCompatActivity() {
               } catch (_) {}
             })();
         """
+
+        private const val ANDROID_SHARE_COPY_BRIDGE_NAME = "__maamAndroidShareCopy"
+        private const val ANDROID_SHARE_COPY_FALLBACK_BRIDGE_NAME = "__maamAndroidShareCopyFallback"
+        private const val MAX_SHARE_TITLE_CHARS = 512
+        private const val MAX_SHARE_TEXT_CHARS = 16_384
+        private const val MAX_CLIPBOARD_TEXT_CHARS = 32_768
+        private const val MAX_SHARE_URL_CHARS = 8_192
+        private const val SHARE_COPY_MIN_INTERVAL_MS = 350L
+        private val MUSE_SHARE_COPY_ORIGIN_RULES = setOf(
+            "https://muse.ai",
+            "https://*.muse.ai",
+        )
+        // Token hanya untuk jalur fallback WebView lama yang belum punya
+        // WebMessageListener. Token ditempel per WebView dan hanya
+        // disuntikkan ke frame utama muse.ai, jadi halaman/frame lain
+        // yang kebetulan melihat objek JavascriptInterface tidak bisa
+        // memanggilnya. Peta lemah supaya WebView yang dibuang tidak
+        // ditahan di memori; token tetap sama saat halaman akun yang
+        // sama dipakai lagi dari RecentAccountPages.
+        private val shareCopyBridgeTokens =
+            Collections.synchronizedMap(WeakHashMap<WebView, String>())
+        private val shareCopyScriptInstalled =
+            Collections.synchronizedMap(WeakHashMap<WebView, Boolean>())
+        private val shareCopyBridgeInstalled =
+            Collections.synchronizedMap(WeakHashMap<WebView, Boolean>())
+        private val shareCopyHandlers =
+            Collections.synchronizedMap(WeakHashMap<WebView, ShareCopyHandlerState>())
+
+        private data class ShareCopyHandlerState(
+            val activityRef: WeakReference<AccountWebActivity>,
+            val spec: AndroidAccountSessionSpec,
+            val isPopup: Boolean,
+        )
+
+        private fun buildShareCopyInitScript(token: String): String = """
+            (() => {
+              try {
+                if (window !== window.top) return;
+                const host = (location.hostname || '').toLowerCase();
+                if (location.protocol !== 'https:' ||
+                    !(host === 'muse.ai' || host.endsWith('.muse.ai'))) return;
+                if (window.__maamShareCopyInstalled) return;
+                window.__maamShareCopyInstalled = true;
+
+                const token = ${JSONObject.quote(token)};
+                const pending = new Map();
+                let sequence = 0;
+
+                const makeError = (name, message) => {
+                  try { return new DOMException(message, name); }
+                  catch (_) {
+                    const error = new Error(message);
+                    error.name = name;
+                    return error;
+                  }
+                };
+
+                const ensureMessageListener = () => {
+                  const bridge = window.$ANDROID_SHARE_COPY_BRIDGE_NAME;
+                  if (!bridge || typeof bridge.postMessage !== 'function') return null;
+                  if (!bridge.__maamShareCopyListening) {
+                    const onMessage = (event) => {
+                      let response = null;
+                      try { response = JSON.parse(String(event && event.data || '')); }
+                      catch (_) { return; }
+                      const waiter = pending.get(String(response && response.id || ''));
+                      if (!waiter) return;
+                      pending.delete(String(response.id));
+                      clearTimeout(waiter.timer);
+                      if (response.ok) waiter.resolve();
+                      else waiter.reject(makeError(
+                        String(response.errorName || 'NotAllowedError'),
+                        String(response.errorMessage || 'Tindakan berbagi tidak dapat dilakukan.')
+                      ));
+                    };
+                    if (typeof bridge.addEventListener === 'function') {
+                      bridge.__maamShareCopyListening = true;
+                      bridge.addEventListener('message', onMessage);
+                    } else {
+                      const previousOnMessage = bridge.onmessage;
+                      bridge.__maamShareCopyListening = true;
+                      bridge.onmessage = (event) => {
+                        if (typeof previousOnMessage === 'function') {
+                          try { previousOnMessage.call(bridge, event); } catch (_) {}
+                        }
+                        onMessage(event);
+                      };
+                    }
+                  }
+                  return bridge;
+                };
+
+                const callNative = (action, payload) => new Promise((resolve, reject) => {
+                  const messageBridge = ensureMessageListener();
+                  if (messageBridge) {
+                    const id = Date.now().toString(36) + '-' + (++sequence).toString(36) +
+                      '-' + Math.random().toString(36).slice(2);
+                    const timer = setTimeout(() => {
+                      pending.delete(id);
+                      reject(makeError(
+                        'NotAllowedError',
+                        'Jembatan berbagi Android tidak menjawab. Coba lagi.'
+                      ));
+                    }, 15000);
+                    pending.set(id, { resolve, reject, timer });
+                    try {
+                      messageBridge.postMessage(JSON.stringify({ id, action, payload }));
+                    } catch (error) {
+                      clearTimeout(timer);
+                      pending.delete(id);
+                      reject(error);
+                    }
+                    return;
+                  }
+
+                  const fallback = window.$ANDROID_SHARE_COPY_FALLBACK_BRIDGE_NAME;
+                  if (!fallback) {
+                    reject(makeError(
+                      'NotSupportedError',
+                      'Berbagi dan menyalin tidak didukung di WebView ini.'
+                    ));
+                    return;
+                  }
+                  try {
+                    let raw = '';
+                    if (action === 'share') {
+                      raw = fallback.share(token, JSON.stringify(payload || {}));
+                    } else if (action === 'copy') {
+                      raw = fallback.copyText(token, String(payload && payload.text || ''));
+                    } else if (action === 'openExternal') {
+                      raw = fallback.openExternal(token, String(payload && payload.url || ''));
+                    } else {
+                      throw makeError('NotSupportedError', 'Tindakan tidak didukung.');
+                    }
+                    const response = JSON.parse(String(raw || '{}'));
+                    if (response.ok) resolve();
+                    else reject(makeError(
+                      String(response.errorName || 'NotAllowedError'),
+                      String(response.errorMessage || 'Tindakan berbagi tidak dapat dilakukan.')
+                    ));
+                  } catch (error) {
+                    reject(error);
+                  }
+                });
+
+                const normalizeShareData = (data) => {
+                  const input = data && typeof data === 'object' ? data : {};
+                  if (input.files && input.files.length) {
+                    throw makeError(
+                      'TypeError',
+                      'Berbagi berkas dari halaman ini belum didukung.'
+                    );
+                  }
+                  const title = input.title == null ? '' : String(input.title).slice(0, $MAX_SHARE_TITLE_CHARS);
+                  const text = input.text == null ? '' : String(input.text).slice(0, $MAX_SHARE_TEXT_CHARS);
+                  let url = '';
+                  if (input.url != null && String(input.url).trim() !== '') {
+                    const parsed = new URL(String(input.url), location.href);
+                    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+                      throw makeError('TypeError', 'Tautan yang dibagikan tidak valid.');
+                    }
+                    url = parsed.href.slice(0, $MAX_SHARE_URL_CHARS);
+                  }
+                  if (!title && !text && !url) {
+                    throw makeError('TypeError', 'Tidak ada isi yang dapat dibagikan.');
+                  }
+                  return { title, text, url };
+                };
+
+                const originalShare = typeof navigator.share === 'function'
+                  ? navigator.share.bind(navigator)
+                  : null;
+                const share = async (data) => {
+                  const payload = normalizeShareData(data);
+                  if (originalShare) {
+                    try {
+                      return await originalShare(payload);
+                    } catch (error) {
+                      if (!error ||
+                          (error.name !== 'NotSupportedError' &&
+                           error.name !== 'NotAllowedError')) {
+                        throw error;
+                      }
+                    }
+                  }
+                  await callNative('share', payload);
+                };
+                const canShare = (data) => {
+                  try {
+                    normalizeShareData(data);
+                    return true;
+                  } catch (_) {
+                    return false;
+                  }
+                };
+                try {
+                  Object.defineProperty(navigator, 'share', {
+                    value: share, configurable: true, writable: true,
+                  });
+                  Object.defineProperty(navigator, 'canShare', {
+                    value: canShare, configurable: true, writable: true,
+                  });
+                } catch (_) {
+                  try { navigator.share = share; } catch (_) {}
+                  try { navigator.canShare = canShare; } catch (_) {}
+                }
+
+                const writeText = async (text) => {
+                  const value = String(text == null ? '' : text);
+                  if (value.length > $MAX_CLIPBOARD_TEXT_CHARS) {
+                    throw makeError('NotAllowedError', 'Teks terlalu panjang untuk disalin.');
+                  }
+                  await callNative('copy', { text: value });
+                };
+                const writeClipboardItems = async (items) => {
+                  const list = Array.from(items || []);
+                  if (!list.length) {
+                    throw makeError('TypeError', 'Tidak ada isi papan klip yang dapat disalin.');
+                  }
+                  const texts = [];
+                  for (const item of list) {
+                    if (!item || typeof item.getType !== 'function') {
+                      throw makeError('NotSupportedError', 'Jenis isi papan klip ini belum didukung.');
+                    }
+                    const types = Array.from(item.types || []);
+                    if (!types.includes('text/plain')) {
+                      throw makeError('NotSupportedError', 'Jenis isi papan klip ini belum didukung.');
+                    }
+                    const blob = await item.getType('text/plain');
+                    texts.push(await blob.text());
+                  }
+                  await writeText(texts.join('\n'));
+                };
+
+                const originalClipboard = navigator.clipboard || null;
+                const clipboard = {};
+                if (originalClipboard) {
+                  for (const method of ['read', 'readText', 'addEventListener', 'removeEventListener', 'dispatchEvent']) {
+                    if (typeof originalClipboard[method] === 'function') {
+                      clipboard[method] = originalClipboard[method].bind(originalClipboard);
+                    }
+                  }
+                }
+                clipboard.writeText = writeText;
+                clipboard.write = writeClipboardItems;
+                try {
+                  Object.defineProperty(navigator, 'clipboard', {
+                    value: clipboard, configurable: true,
+                  });
+                } catch (_) {
+                  try {
+                    Object.defineProperty(originalClipboard, 'writeText', {
+                      value: writeText, configurable: true, writable: true,
+                    });
+                    Object.defineProperty(originalClipboard, 'write', {
+                      value: writeClipboardItems, configurable: true, writable: true,
+                    });
+                  } catch (_) {}
+                }
+
+                const isShareExternalUrl = (parsed) => {
+                  const protocol = parsed.protocol.toLowerCase();
+                  if (['mailto:', 'tel:', 'sms:', 'smsto:', 'whatsapp:'].includes(protocol)) {
+                    return true;
+                  }
+                  if (protocol !== 'https:' && protocol !== 'http:') return false;
+                  const targetHost = parsed.hostname.toLowerCase();
+                  const path = parsed.pathname.toLowerCase();
+                  return targetHost === 'wa.me' ||
+                    targetHost === 'api.whatsapp.com' ||
+                    targetHost === 't.me' ||
+                    targetHost === 'telegram.me' ||
+                    targetHost === 'social-plugins.line.me' ||
+                    ((targetHost === 'twitter.com' || targetHost === 'x.com') &&
+                      path.startsWith('/intent/')) ||
+                    (targetHost === 'www.linkedin.com' && path.startsWith('/sharing/')) ||
+                    ((targetHost === 'www.facebook.com' || targetHost === 'facebook.com') &&
+                      path.startsWith('/sharer'));
+                };
+                const originalWindowOpen = window.open.bind(window);
+                const openWindow = function (url, target, features) {
+                  try {
+                    if (url != null && String(url).trim() !== '') {
+                      const parsed = new URL(String(url), location.href);
+                      if (isShareExternalUrl(parsed)) {
+                        callNative('openExternal', { url: parsed.href }).catch(() => {});
+                        return null;
+                      }
+                    }
+                  } catch (_) {}
+                  return originalWindowOpen(url, target, features);
+                };
+                try {
+                  Object.defineProperty(window, 'open', {
+                    value: openWindow, configurable: true, writable: true,
+                  });
+                } catch (_) {
+                  try { window.open = openWindow; } catch (_) {}
+                }
+              } catch (_) {}
+            })();
+        """.trimIndent()
 
         private val DOWNLOAD_HINT_EXTENSIONS = setOf(
             "pdf", "zip", "rar", "7z", "tar", "gz", "tgz",
@@ -1534,6 +1850,7 @@ class AccountWebActivity : AppCompatActivity() {
                     if (view !== mainWebView || currentSpec !== spec) return
                     mainLoadFailed = false
                     committedAuthority = null
+                    injectShareCopyScript(view, spec, url)
                     spec.timezoneInitScript?.takeIf { it.isNotBlank() }?.let { tzScript ->
                         view.evaluateJavascript(tzScript, null)
                     }
@@ -1557,6 +1874,11 @@ class AccountWebActivity : AppCompatActivity() {
                     view: WebView,
                     request: WebResourceRequest,
                 ): Boolean {
+                    if (request.isForMainFrame &&
+                        handleShareExternalNavigation(view, spec, request, isPopup = false)
+                    ) {
+                        return true
+                    }
                     val scheme = request.url?.scheme?.lowercase() ?: ""
                     if (scheme !in setOf("http", "https", "about", "blob", "data")) {
                         return true
@@ -1602,6 +1924,7 @@ class AccountWebActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (!ownsMainView(view, spec)) return
+                    injectShareCopyScript(view, spec, url)
                     val runnable = identityProbeRunnable
                     if (runnable != null && mainInputEnabled &&
                         lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
@@ -1857,6 +2180,11 @@ class AccountWebActivity : AppCompatActivity() {
                 view: WebView,
                 request: WebResourceRequest,
             ): Boolean {
+                if (request.isForMainFrame &&
+                    handleShareExternalNavigation(view, spec, request, isPopup = true)
+                ) {
+                    return true
+                }
                 val scheme = request.url?.scheme?.lowercase() ?: ""
                 if (scheme !in setOf("http", "https", "about", "blob", "data")) {
                     return true
@@ -1874,6 +2202,7 @@ class AccountWebActivity : AppCompatActivity() {
                 if (view !== popupWebView || !AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)) {
                     return
                 }
+                injectShareCopyScript(view, spec, url)
                 spec.timezoneInitScript?.takeIf { it.isNotBlank() }?.let { tzScript ->
                     view.evaluateJavascript(tzScript, null)
                 }
@@ -2135,6 +2464,7 @@ class AccountWebActivity : AppCompatActivity() {
         popupWebContainer.removeAllViews()
         popup?.setDownloadListener(null)
         popup?.removeJavascriptInterface(ANDROID_DOWNLOAD_BRIDGE_NAME)
+        popup?.let { removeShareCopyBridge(it) }
         popup?.destroy()
     }
 
@@ -2164,6 +2494,7 @@ class AccountWebActivity : AppCompatActivity() {
         if (view == null) return
         view.setDownloadListener(null)
         view.removeJavascriptInterface(ANDROID_DOWNLOAD_BRIDGE_NAME)
+        removeShareCopyBridge(view)
         if (retain && spec != null) {
             view.visibility = View.INVISIBLE
             view.clearFocus()
@@ -2245,10 +2576,633 @@ class AccountWebActivity : AppCompatActivity() {
                 }
             }
         }
+        installShareCopyBridge(wv, spec, isPopup)
         wv.addJavascriptInterface(blobBridge, ANDROID_DOWNLOAD_BRIDGE_NAME)
         wv.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             handleDownloadRequest(wv, spec, url, userAgent, contentDisposition, mimeType, isPopup)
         })
+    }
+
+    private fun isMuseHost(uri: Uri?): Boolean {
+        if (uri == null || !uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase() ?: return false
+        return host == "muse.ai" || host.endsWith(".muse.ai")
+    }
+
+    private fun shareCopyToken(view: WebView): String = synchronized(shareCopyBridgeTokens) {
+        shareCopyBridgeTokens[view] ?: UUID.randomUUID().toString().also {
+            shareCopyBridgeTokens[view] = it
+        }
+    }
+
+    private fun installShareCopyBridge(
+        view: WebView,
+        spec: AndroidAccountSessionSpec,
+        isPopup: Boolean,
+    ) {
+        if (spec.providerId != "muse") {
+            removeShareCopyBridge(view)
+            return
+        }
+        val token = shareCopyToken(view)
+        val scriptAlreadyInstalled = synchronized(shareCopyScriptInstalled) {
+            shareCopyScriptInstalled[view] == true
+        }
+        if (!scriptAlreadyInstalled &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        ) {
+            runCatching {
+                WebViewCompat.addDocumentStartJavaScript(
+                    view,
+                    buildShareCopyInitScript(token),
+                    MUSE_SHARE_COPY_ORIGIN_RULES,
+                )
+            }.onSuccess {
+                synchronized(shareCopyScriptInstalled) {
+                    shareCopyScriptInstalled[view] = true
+                }
+            }
+        }
+
+        // Bridge dipasang sekali per WebView dan handler-nya dinamis.
+        // Melepas lalu memasang ulang listener/interface pada dokumen
+        // yang sudah termuat (halaman akun yang diparkir lalu dipakai
+        // lagi) tidak dijamin muncul kembali sebelum reload. Saat sesi
+        // dilepas handler dikosongkan, jadi objek yang masih terlihat
+        // di halaman tidak bisa melakukan apa pun; saat WebView yang
+        // sama diikat lagi, handler menunjuk activity/spec terbaru.
+        synchronized(shareCopyHandlers) {
+            shareCopyHandlers[view] = ShareCopyHandlerState(
+                activityRef = WeakReference(this),
+                spec = spec,
+                isPopup = isPopup,
+            )
+        }
+        val bridgeAlreadyInstalled = synchronized(shareCopyBridgeInstalled) {
+            shareCopyBridgeInstalled[view] == true
+        }
+        if (!bridgeAlreadyInstalled) {
+            val installedMessageListener =
+                WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
+                    runCatching {
+                        WebViewCompat.addWebMessageListener(
+                            view,
+                            ANDROID_SHARE_COPY_BRIDGE_NAME,
+                            MUSE_SHARE_COPY_ORIGIN_RULES,
+                            object : WebViewCompat.WebMessageListener {
+                                override fun onPostMessage(
+                                    view: WebView,
+                                    message: WebMessageCompat,
+                                    sourceOrigin: Uri,
+                                    isMainFrame: Boolean,
+                                    replyProxy: JavaScriptReplyProxy,
+                                ) {
+                                    val state = synchronized(shareCopyHandlers) {
+                                        shareCopyHandlers[view]
+                                    }
+                                    val activity = state?.activityRef?.get()
+                                    if (state == null || activity == null) {
+                                        val parsed = runCatching {
+                                            JSONObject(message.data.orEmpty())
+                                        }.getOrNull()
+                                        val response = JSONObject().apply {
+                                            put("id", parsed?.optString("id").orEmpty())
+                                            put("ok", false)
+                                            put("errorName", "NotAllowedError")
+                                            put(
+                                                "errorMessage",
+                                                "Sesi Muse sedang tidak aktif.",
+                                            )
+                                        }
+                                        runCatching {
+                                            replyProxy.postMessage(response.toString())
+                                        }
+                                        return
+                                    }
+                                    activity.handleShareCopyMessage(
+                                        view = view,
+                                        spec = state.spec,
+                                        isPopup = state.isPopup,
+                                        rawMessage = message.data,
+                                        sourceOrigin = sourceOrigin,
+                                        isMainFrame = isMainFrame,
+                                        replyProxy = replyProxy,
+                                    )
+                                }
+                            },
+                        )
+                    }.isSuccess
+            val installedFallback = if (installedMessageListener) {
+                false
+            } else {
+                // WebView lama (termasuk sebagian WebView non-Google)
+                // bisa belum punya WebMessageListener. Jalur ini tidak
+                // bergantung pada layanan Google; keamanannya dijaga
+                // token per WebView, pemeriksaan URL frame utama, sesi
+                // aktif, dan batas laju.
+                runCatching {
+                    view.addJavascriptInterface(
+                        AndroidShareCopyFallbackBridge(view),
+                        ANDROID_SHARE_COPY_FALLBACK_BRIDGE_NAME,
+                    )
+                }.isSuccess
+            }
+            if (installedMessageListener || installedFallback) {
+                synchronized(shareCopyBridgeInstalled) {
+                    shareCopyBridgeInstalled[view] = true
+                }
+            }
+        }
+        // Halaman yang dipulihkan dari cache sudah selesai dimuat, jadi
+        // document-start tidak akan jalan lagi untuk dokumen itu.
+        injectShareCopyScript(view, spec, view.url)
+    }
+
+    private fun removeShareCopyBridge(view: WebView) {
+        // Sengaja tidak melepas listener/interface dari WebView: objeknya
+        // tetap ada di dokumen yang sudah termuat dan pemasangan ulang
+        // baru dijamin terlihat sesudah reload. Mengosongkan handler
+        // membuat panggilan dari halaman yang diparkir selalu ditolak,
+        // tanpa merusak bridge saat halaman yang sama dipakai lagi.
+        synchronized(shareCopyHandlers) {
+            shareCopyHandlers.remove(view)
+        }
+    }
+
+    private fun injectShareCopyScript(
+        view: WebView,
+        spec: AndroidAccountSessionSpec,
+        url: String?,
+    ) {
+        if (spec.providerId != "muse" || url.isNullOrBlank()) return
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
+        if (!isMuseHost(uri)) return
+        runCatching {
+            view.evaluateJavascript(buildShareCopyInitScript(shareCopyToken(view)), null)
+        }
+    }
+
+    private fun shareCopyError(
+        id: String,
+        errorName: String,
+        english: String,
+        indonesian: String,
+    ): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("ok", false)
+        put("errorName", errorName)
+        // Slot pertama AccountSessionLanguage adalah zh-CN; sengaja diisi
+        // Inggris agar teks baru ini tidak pernah menampilkan Mandarin.
+        put("errorMessage", AccountSessionLanguage.text(english, english, indonesian))
+    }
+
+    private fun shareCopySuccess(id: String): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("ok", true)
+    }
+
+    private fun handleShareCopyMessage(
+        view: WebView,
+        spec: AndroidAccountSessionSpec,
+        isPopup: Boolean,
+        rawMessage: String?,
+        sourceOrigin: Uri,
+        isMainFrame: Boolean,
+        replyProxy: JavaScriptReplyProxy,
+    ) {
+        val parsed = runCatching { JSONObject(rawMessage.orEmpty()) }.getOrNull()
+        val id = parsed?.optString("id").orEmpty()
+        val response = if (parsed == null) {
+            shareCopyError(
+                id,
+                "TypeError",
+                "Invalid share request.",
+                "Permintaan berbagi tidak valid.",
+            )
+        } else {
+            executeShareCopyAction(
+                view = view,
+                spec = spec,
+                isPopup = isPopup,
+                id = id,
+                action = parsed.optString("action"),
+                payload = parsed.optJSONObject("payload") ?: JSONObject(),
+                sourceOrigin = sourceOrigin,
+                isMainFrame = isMainFrame,
+                fallbackToken = null,
+            )
+        }
+        runCatching { replyProxy.postMessage(response.toString()) }
+    }
+
+    private fun executeShareCopyAction(
+        view: WebView,
+        spec: AndroidAccountSessionSpec,
+        isPopup: Boolean,
+        id: String,
+        action: String,
+        payload: JSONObject,
+        sourceOrigin: Uri?,
+        isMainFrame: Boolean,
+        fallbackToken: String?,
+    ): JSONObject {
+        if (spec.providerId != "muse" || currentSpec !== spec ||
+            !AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId) ||
+            isFinishing || isDestroyed || !activityResumed
+        ) {
+            return shareCopyError(
+                id,
+                "NotAllowedError",
+                "The Muse session is not active.",
+                "Sesi Muse sedang tidak aktif.",
+            )
+        }
+        val viewIsActive = if (isPopup) {
+            view === popupWebView && popupInputEnabled &&
+                popupOverlayRoot.visibility == View.VISIBLE
+        } else {
+            view === mainWebView && mainInputEnabled
+        }
+        if (!viewIsActive) {
+            return shareCopyError(
+                id,
+                "NotAllowedError",
+                "The Muse page is not active.",
+                "Halaman Muse sedang tidak aktif.",
+            )
+        }
+        if (sourceOrigin != null) {
+            if (!isMainFrame || !isMuseHost(sourceOrigin)) {
+                return shareCopyError(
+                    id,
+                    "NotAllowedError",
+                    "Sharing is only available from the main Muse page.",
+                    "Berbagi hanya tersedia dari halaman utama Muse.",
+                )
+            }
+        } else {
+            val expectedToken = shareCopyToken(view)
+            val tokenMatches = fallbackToken != null &&
+                java.security.MessageDigest.isEqual(
+                    fallbackToken.toByteArray(Charsets.UTF_8),
+                    expectedToken.toByteArray(Charsets.UTF_8),
+                )
+            if (!tokenMatches || !isMuseHost(view.url?.let(Uri::parse))) {
+                return shareCopyError(
+                    id,
+                    "NotAllowedError",
+                    "Sharing is only available from the main Muse page.",
+                    "Berbagi hanya tersedia dari halaman utama Muse.",
+                )
+            }
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        val last = lastShareCopyActionAtMs.get()
+        if (now - last < SHARE_COPY_MIN_INTERVAL_MS ||
+            !lastShareCopyActionAtMs.compareAndSet(last, now)
+        ) {
+            return shareCopyError(
+                id,
+                "NotAllowedError",
+                "Please wait a moment and try again.",
+                "Tunggu sebentar lalu coba lagi.",
+            )
+        }
+
+        return when (action) {
+            "share" -> shareFromMusePage(id, payload)
+            "copy" -> copyFromMusePage(id, payload)
+            "openExternal" -> openShareExternalFromMusePage(id, payload)
+            else -> shareCopyError(
+                id,
+                "NotSupportedError",
+                "This share action is not supported.",
+                "Tindakan berbagi ini tidak didukung.",
+            )
+        }
+    }
+
+    private fun shareFromMusePage(id: String, payload: JSONObject): JSONObject {
+        val title = payload.optString("title").trim()
+        val text = payload.optString("text").trim()
+        val url = payload.optString("url").trim()
+        if (title.length > MAX_SHARE_TITLE_CHARS ||
+            text.length > MAX_SHARE_TEXT_CHARS ||
+            url.length > MAX_SHARE_URL_CHARS
+        ) {
+            return shareCopyError(
+                id,
+                "NotAllowedError",
+                "The shared content is too long.",
+                "Isi yang dibagikan terlalu panjang.",
+            )
+        }
+        if (url.isNotEmpty()) {
+            val uri = runCatching { Uri.parse(url) }.getOrNull()
+            val scheme = uri?.scheme?.lowercase()
+            if (uri == null || (scheme != "https" && scheme != "http") ||
+                uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()
+            ) {
+                return shareCopyError(
+                    id,
+                    "TypeError",
+                    "The shared link is invalid.",
+                    "Tautan yang dibagikan tidak valid.",
+                )
+            }
+        }
+        val sharedText = when {
+            text.isNotEmpty() && url.isNotEmpty() && !text.contains(url) -> "$text\n$url"
+            text.isNotEmpty() -> text
+            url.isNotEmpty() -> url
+            else -> title
+        }
+        if (sharedText.isBlank()) {
+            return shareCopyError(
+                id,
+                "TypeError",
+                "There is nothing to share.",
+                "Tidak ada isi yang dapat dibagikan.",
+            )
+        }
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, sharedText)
+            if (title.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, title)
+        }
+        val chooserTitle = AccountSessionLanguage.text(
+            "Share link",
+            "Share link",
+            "Bagikan tautan",
+        )
+        return try {
+            startActivity(Intent.createChooser(sendIntent, chooserTitle))
+            shareCopySuccess(id)
+        } catch (_: ActivityNotFoundException) {
+            shareCopyError(
+                id,
+                "NotSupportedError",
+                "No app is available to share this link.",
+                "Tidak ada aplikasi yang dapat membagikan tautan ini.",
+            )
+        } catch (_: Throwable) {
+            shareCopyError(
+                id,
+                "NotAllowedError",
+                "Could not open the Android share sheet.",
+                "Lembar berbagi Android tidak dapat dibuka.",
+            )
+        }
+    }
+
+    private fun copyFromMusePage(id: String, payload: JSONObject): JSONObject {
+        if (!payload.has("text") || payload.isNull("text")) {
+            return shareCopyError(
+                id,
+                "TypeError",
+                "There is no text to copy.",
+                "Tidak ada teks yang dapat disalin.",
+            )
+        }
+        val text = payload.optString("text")
+        if (text.length > MAX_CLIPBOARD_TEXT_CHARS) {
+            return shareCopyError(
+                id,
+                "NotAllowedError",
+                "The text is too long to copy.",
+                "Teks terlalu panjang untuk disalin.",
+            )
+        }
+        val clipboard = getSystemService(ClipboardManager::class.java)
+            ?: return shareCopyError(
+                id,
+                "NotAllowedError",
+                "Could not write to the clipboard.",
+                "Papan klip tidak dapat ditulis.",
+            )
+        val label = AccountSessionLanguage.text("Link", "Link", "Tautan")
+        val clip = ClipData.newPlainText(label, text)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // Tautan undangan bersifat sensitif; sembunyikan pratinjaunya
+            // dari pemberitahuan papan klip Android.
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        return try {
+            clipboard.setPrimaryClip(clip)
+            showDownloadStatus(
+                text = AccountSessionLanguage.text(
+                    "Link copied to clipboard.",
+                    "Link copied to clipboard.",
+                    "Tautan tersalin ke papan klip.",
+                ),
+                canOpen = false,
+                showDir = false,
+                isError = false,
+                autoHide = true,
+            )
+            shareCopySuccess(id)
+        } catch (_: Throwable) {
+            shareCopyError(
+                id,
+                "NotAllowedError",
+                "Could not write to the clipboard.",
+                "Papan klip tidak dapat ditulis.",
+            )
+        }
+    }
+
+    private fun isShareExternalUri(uri: Uri?): Boolean {
+        if (uri == null) return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme in setOf("mailto", "tel", "sms", "smsto", "whatsapp")) return true
+        if (scheme != "https" && scheme != "http") return false
+        val host = uri.host?.lowercase() ?: return false
+        val path = uri.path?.lowercase().orEmpty()
+        return host == "wa.me" ||
+            host == "api.whatsapp.com" ||
+            host == "t.me" ||
+            host == "telegram.me" ||
+            host == "social-plugins.line.me" ||
+            ((host == "twitter.com" || host == "x.com") && path.startsWith("/intent/")) ||
+            (host == "www.linkedin.com" && path.startsWith("/sharing/")) ||
+            ((host == "www.facebook.com" || host == "facebook.com") &&
+                path.startsWith("/sharer"))
+    }
+
+    private fun openExternalUri(uri: Uri): Boolean {
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+            true
+        } catch (_: Throwable) {
+            showDownloadStatus(
+                text = AccountSessionLanguage.text(
+                    "No app can open this share link.",
+                    "No app can open this share link.",
+                    "Tidak ada aplikasi yang dapat membuka tautan berbagi ini.",
+                ),
+                canOpen = false,
+                showDir = false,
+                isError = true,
+                autoHide = true,
+            )
+            false
+        }
+    }
+
+    private fun openShareExternalFromMusePage(id: String, payload: JSONObject): JSONObject {
+        val rawUrl = payload.optString("url").trim()
+        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull()
+        if (rawUrl.length > MAX_SHARE_URL_CHARS || !isShareExternalUri(uri)) {
+            return shareCopyError(
+                id,
+                "NotAllowedError",
+                "This external share link is not allowed.",
+                "Tautan berbagi eksternal ini tidak diizinkan.",
+            )
+        }
+        return if (openExternalUri(uri!!)) {
+            shareCopySuccess(id)
+        } else {
+            shareCopyError(
+                id,
+                "NotSupportedError",
+                "No app can open this share link.",
+                "Tidak ada aplikasi yang dapat membuka tautan berbagi ini.",
+            )
+        }
+    }
+
+    private fun handleShareExternalNavigation(
+        view: WebView,
+        spec: AndroidAccountSessionSpec,
+        request: WebResourceRequest,
+        isPopup: Boolean,
+    ): Boolean {
+        if (spec.providerId != "muse" || !request.isForMainFrame) return false
+        val uri = request.url ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme !in setOf("mailto", "tel", "sms", "smsto", "whatsapp")) return false
+        val viewIsCurrent = if (isPopup) {
+            view === popupWebView &&
+                AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)
+        } else {
+            ownsMainView(view, spec)
+        }
+        if (!viewIsCurrent || currentSpec !== spec) return false
+        val sourceUri = if (isPopup) {
+            mainWebView?.url?.let(Uri::parse)
+        } else {
+            view.url?.let(Uri::parse)
+        }
+        if (!isMuseHost(sourceUri)) return false
+        openExternalUri(uri)
+        if (isPopup) destroyPopupWebView()
+        return true
+    }
+
+    private fun runShareCopyOnUiThread(block: () -> JSONObject): JSONObject {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return runCatching(block).getOrElse {
+                shareCopyError(
+                    "",
+                    "NotAllowedError",
+                    "The share action failed.",
+                    "Tindakan berbagi gagal.",
+                )
+            }
+        }
+        val result = AtomicReference<JSONObject?>()
+        val latch = CountDownLatch(1)
+        uiHandler.post {
+            result.set(
+                runCatching(block).getOrElse {
+                    shareCopyError(
+                        "",
+                        "NotAllowedError",
+                        "The share action failed.",
+                        "Tindakan berbagi gagal.",
+                    )
+                },
+            )
+            latch.countDown()
+        }
+        val completed = runCatching { latch.await(3, TimeUnit.SECONDS) }.getOrDefault(false)
+        return if (completed) {
+            result.get() ?: shareCopyError(
+                "",
+                "NotAllowedError",
+                "The share action failed.",
+                "Tindakan berbagi gagal.",
+            )
+        } else {
+            shareCopyError(
+                "",
+                "NotAllowedError",
+                "The share action timed out.",
+                "Tindakan berbagi kehabisan waktu.",
+            )
+        }
+    }
+
+    private class AndroidShareCopyFallbackBridge(view: WebView) {
+        private val viewRef = WeakReference(view)
+
+        private fun dispatch(
+            token: String,
+            action: String,
+            payload: JSONObject,
+        ): String {
+            val currentView = viewRef.get()
+            val state = currentView?.let {
+                synchronized(shareCopyHandlers) { shareCopyHandlers[it] }
+            }
+            val activity = state?.activityRef?.get()
+            if (currentView == null || state == null || activity == null) {
+                return JSONObject().apply {
+                    put("id", "")
+                    put("ok", false)
+                    put("errorName", "NotAllowedError")
+                    put("errorMessage", "Sesi Muse sedang tidak aktif.")
+                }.toString()
+            }
+            return activity.runShareCopyOnUiThread {
+                activity.executeShareCopyAction(
+                    view = currentView,
+                    spec = state.spec,
+                    isPopup = state.isPopup,
+                    id = "",
+                    action = action,
+                    payload = payload,
+                    sourceOrigin = null,
+                    isMainFrame = true,
+                    fallbackToken = token,
+                )
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun share(token: String, payloadJson: String): String = dispatch(
+            token = token,
+            action = "share",
+            payload = runCatching { JSONObject(payloadJson) }.getOrDefault(JSONObject()),
+        )
+
+        @JavascriptInterface
+        fun copyText(token: String, text: String): String = dispatch(
+            token = token,
+            action = "copy",
+            payload = JSONObject().put("text", text),
+        )
+
+        @JavascriptInterface
+        fun openExternal(token: String, url: String): String = dispatch(
+            token = token,
+            action = "openExternal",
+            payload = JSONObject().put("url", url),
+        )
     }
 
     private fun handleWebPermissionRequest(request: PermissionRequest) {
@@ -2331,6 +3285,21 @@ class AccountWebActivity : AppCompatActivity() {
                 ),
                 raw,
             )
+            return true
+        }
+        val shareSourceUrl = if (isPopup && popupOverlayRoot.visibility != View.VISIBLE) {
+            mainWebView?.url
+        } else {
+            view.url
+        }
+        if (spec.providerId == "muse" && isShareExternalUri(uri) &&
+            isMuseHost(shareSourceUrl?.let(Uri::parse))
+        ) {
+            // window.open/target=_blank ke layanan berbagi tidak boleh
+            // mati diam-diam di popup tersembunyi atau menggantikan
+            // halaman Muse; buka di aplikasi/browser sistem.
+            openExternalUri(uri)
+            if (isPopup) destroyPopupWebView()
             return true
         }
         val allowed = AccountSessionCoordinator.hostMatchesAllowed(uri, spec.allowedHosts)

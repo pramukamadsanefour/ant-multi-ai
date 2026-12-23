@@ -115,14 +115,22 @@ jobs:
           # bukan nomor run — skema lama 0.7.<run> membuat versi ikut
           # melompat tiap CI gagal. Rerun commit yang rilisnya sudah
           # terbit memakai versi yang sama.
-          latest_tag="-"
           same_commit=""
-          if latest_json=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" 2>/dev/null); then
-            latest_tag=$(printf %s "$latest_json" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).tag_name||"-"))')
-            latest_target=$(printf %s "$latest_json" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).target_commitish||""))')
-            if [ "$latest_target" = "$GITHUB_SHA" ]; then
-              same_commit="sama-commit"
-            fi
+          # Gagal membaca rilis terakhir harus menghentikan CI. Kalau
+          # diteruskan dengan tag kosong, skrip versi menghasilkan 0.8
+          # dan langkah publish bisa menimpa rilis lama.
+          if ! latest_json=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest"); then
+            echo "Gagal membaca rilis GitHub terakhir; CI dihentikan agar versi tidak turun." >&2
+            exit 1
+          fi
+          latest_tag=$(printf %s "$latest_json" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).tag_name||"-"))')
+          latest_target=$(printf %s "$latest_json" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).target_commitish||""))')
+          if [ "$latest_tag" = "-" ]; then
+            echo "Tag rilis GitHub terakhir kosong; CI dihentikan agar versi tidak turun." >&2
+            exit 1
+          fi
+          if [ "$latest_target" = "$GITHUB_SHA" ]; then
+            same_commit="sama-commit"
           fi
           VERSION_NAME=$(node scripts/next-release-version.mjs "$latest_tag" $same_commit)
           export VERSION_NAME

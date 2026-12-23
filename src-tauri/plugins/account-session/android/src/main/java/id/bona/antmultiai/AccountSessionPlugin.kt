@@ -46,18 +46,23 @@ internal object AccountSessionLanguage {
     private const val PREF_ENGLISH_KEY = "ui_english"
     private const val PREF_LANGUAGE_KEY = "ui_language"
 
-    /** Bahasa UI tersimpan: "id", "en", atau "zh-CN". Default aplikasi: Indonesia. */
+    /**
+     * Bahasa UI tersimpan: "id" atau "en". Default aplikasi: Indonesia.
+     * Mandarin tidak boleh tampil (aturan Kakak 2026-12-13, ditegaskan
+     * lagi 2026-12-24): pilihan lama "zh-CN" dimigrasikan ke "id" dan
+     * cabang Mandarin pada [text] tidak pernah dipilih.
+     */
     @Volatile
     var language: String = defaultLanguage()
 
-    /** Kompatibilitas lama: true bila bahasa bukan Mandarin. */
+    /** Kompatibilitas lama: true bila bahasa Inggris. */
     val english: Boolean
-        get() = language != "zh-CN"
+        get() = language == "en"
 
     private fun normalize(value: String?): String? {
         val lang = value?.trim()?.lowercase(Locale.ROOT)?.replace('_', '-') ?: return null
         return when {
-            lang == "zh" || lang.startsWith("zh-") -> "zh-CN"
+            lang == "zh" || lang.startsWith("zh-") -> "id"
             lang == "id" || lang == "in" || lang.startsWith("id-") || lang.startsWith("in-") -> "id"
             lang == "en" || lang.startsWith("en-") -> "en"
             else -> null
@@ -66,9 +71,7 @@ internal object AccountSessionLanguage {
 
     private fun defaultLanguage(): String =
         when (Locale.getDefault().language.lowercase(Locale.ROOT)) {
-            "zh" -> "zh-CN"
-            "id", "in" -> "id"
-            "" -> "id"
+            "id", "in", "zh", "" -> "id"
             else -> "en"
         }
 
@@ -79,10 +82,11 @@ internal object AccountSessionLanguage {
                 normalize(prefs.getString(PREF_LANGUAGE_KEY, null)) ?: defaultLanguage()
             // Migrasi dari kunci boolean lama.
             prefs.contains(PREF_ENGLISH_KEY) ->
-                if (prefs.getBoolean(PREF_ENGLISH_KEY, true)) "en" else "zh-CN"
+                if (prefs.getBoolean(PREF_ENGLISH_KEY, true)) "en" else "id"
             else -> defaultLanguage()
         }
-        if (!prefs.contains(PREF_LANGUAGE_KEY)) {
+        // Tulis ulang hasil normalisasi agar "zh-CN" lama tidak hidup lagi.
+        if (prefs.getString(PREF_LANGUAGE_KEY, null) != language) {
             prefs.edit().putString(PREF_LANGUAGE_KEY, language).apply()
         }
     }
@@ -98,28 +102,31 @@ internal object AccountSessionLanguage {
     }
 
     fun setEnglish(context: Context, value: Boolean) {
-        setLanguage(context, if (value) "en" else "zh-CN")
+        setLanguage(context, if (value) "en" else "id")
     }
 
-    fun text(chinese: String, english: String, indonesian: String): String = when (language) {
-        "zh-CN" -> chinese
-        "id" -> indonesian
-        else -> english
-    }
+    /**
+     * Argumen pertama tinggal penanda historis urutan lama dan tidak
+     * pernah dikembalikan: Indonesia untuk "id", Inggris selain itu.
+     */
+    fun text(chinese: String, english: String, indonesian: String): String =
+        if (language == "id") indonesian else english
 
     /** Overload lama dipertahankan: bahasa Indonesia jatuh ke Inggris. */
     fun text(chinese: String, english: String): String = text(chinese, english, english)
 
-    fun localizeTitle(raw: String): String {
-        if (language == "zh-CN") return raw
-        return raw
+    fun localizeTitle(raw: String): String =
+        raw
             .replace("小豆 · 豆包", "Xiaodou · Doubao")
             .replace("小豆", "Xiaodou")
             .replace(
-                "已登录账号",
-                if (language == "id") "Akun yang sudah masuk" else "Signed-in account",
+                "待登录账号",
+                if (language == "id") "Akun belum login" else "Not signed in",
             )
-    }
+            .replace(
+                "已登录账号",
+                if (language == "id") "Akun yang sudah login" else "Signed-in account",
+            )
 }
 
 @InvokeArg

@@ -21,7 +21,9 @@
 //! Modul ini murni teks — tanpa Tauri, tanpa jaringan — supaya
 //! konstruksi detailnya bisa diuji persis seperti yang dikirim ke
 //! sistem. Bahasa memakai kode yang sama dengan sisa aplikasi:
-//! 0 Mandarin, 1 Inggris, 2 Indonesia.
+//! 1 Inggris, 2 Indonesia. Kode lama 0 (Mandarin) dinormalisasi ke
+//! Indonesia — Mandarin tidak boleh tampil (aturan Kakak 2026-12-13,
+//! ditegaskan lagi 2026-12-24).
 
 /// Batas ukuran detail, dalam unit UTF-16 (satuan yang dipakai
 /// Android/Java untuk panjang string, jadi emoji dihitung dua).
@@ -88,11 +90,18 @@ impl NotificationText {
   }
 }
 
-fn pick<'a>(language: u8, chinese: &'a str, english: &'a str, indonesian: &'a str) -> &'a str {
-  match language {
-    1 => english,
-    2 => indonesian,
-    _ => chinese,
+/// Kode bahasa dinormalisasi sekali di sini: hanya Inggris (1) yang
+/// dibedakan, sisanya Indonesia. Argumen Mandarin pada `pick` tinggal
+/// penanda historis dan tidak pernah dipilih.
+fn norm_language(language: u8) -> u8 {
+  if language == 1 { 1 } else { 2 }
+}
+
+fn pick<'a>(language: u8, _chinese: &'a str, english: &'a str, indonesian: &'a str) -> &'a str {
+  if norm_language(language) == 1 {
+    english
+  } else {
+    indonesian
   }
 }
 
@@ -271,13 +280,11 @@ fn preview_with_limit(content: &str, has_media: bool, language: u8, max_chars: u
   let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
   let trimmed = collapsed.trim();
   if trimmed.is_empty() {
-    return match (has_media, language) {
+    return match (has_media, norm_language(language)) {
       (true, 1) => "[Image or attachment received]",
       (false, 1) => "New reply received",
-      (true, 2) => "[Gambar atau lampiran diterima]",
-      (false, 2) => "Balasan baru diterima",
-      (true, _) => "[收到图片/附件回复]",
-      (false, _) => "收到新回复",
+      (true, _) => "[Gambar atau lampiran diterima]",
+      (false, _) => "Balasan baru diterima",
     }
     .to_string();
   }
@@ -303,10 +310,9 @@ fn numbered(items: Vec<String>) -> Vec<String> {
 }
 
 fn message_count_summary(count: usize, language: u8) -> String {
-  match language {
+  match norm_language(language) {
     1 => format!("{count} new messages"),
-    2 => format!("{count} pesan baru"),
-    _ => format!("{count} 条新消息"),
+    _ => format!("{count} pesan baru"),
   }
 }
 
@@ -342,19 +348,16 @@ fn messages_text(
     .map(|m| preview(&m.text, m.has_media, language))
     .unwrap_or_else(|| preview("", false, language));
   let body = if count > 1 {
-    let latest = match language {
+    let latest = match norm_language(language) {
       1 => format!("{count} new messages, latest: {last_preview}"),
-      2 => format!("{count} pesan baru, terakhir: {last_preview}"),
-      _ => format!("{count} 条新消息，最新：{last_preview}"),
+      _ => format!("{count} pesan baru, terakhir: {last_preview}"),
     };
     match label {
-      Some(label) if language == 0 => format!("{label}——{latest}"),
       Some(label) => format!("{label} — {latest}"),
       None => latest,
     }
   } else {
     match label {
-      Some(label) if language == 0 => format!("{label}：{last_preview}"),
       Some(label) => format!("{label}: {last_preview}"),
       None => last_preview,
     }
@@ -387,14 +390,61 @@ fn messages_text(
 /// cuplikan dan detail yang mengatur panjangnya masing-masing.
 pub fn approval_summary(summary: &str, language: u8) -> String {
   let cleaned = clean_detail_text(summary);
-  if cleaned.is_empty() || cleaned == "Muse 请求授权确认" {
-    return pick(
+  let generic = pick(
+    language,
+    "需要授权或输入确认信息以继续",
+    "Approval or additional information is required.",
+    "Perlu persetujuan atau informasi tambahan untuk melanjutkan.",
+  )
+  .to_string();
+  if cleaned.is_empty() {
+    return generic;
+  }
+  // Ringkasan bawaan berbahasa Mandarin dari jalur izin mana pun
+  // diterjemahkan di sini; ringkasan lain yang masih mengandung CJK
+  // (mis. teks halaman/server) tidak diteruskan mentah ke notifikasi.
+  let known = match cleaned.as_str() {
+    "Muse 请求授权确认" => Some(pick(
       language,
-      "需要授权或输入确认信息以继续",
-      "Approval or additional information is required.",
-      "Perlu persetujuan atau informasi tambahan untuk melanjutkan.",
-    )
-    .to_string();
+      "Muse 请求授权确认",
+      "Muse is requesting approval confirmation",
+      "Muse meminta konfirmasi izin",
+    )),
+    "Cue 需要授权确认" => Some(pick(
+      language,
+      "Cue 需要授权确认",
+      "Cue needs approval confirmation",
+      "Cue memerlukan konfirmasi izin",
+    )),
+    "Hark 请求授权确认" => Some(pick(
+      language,
+      "Hark 请求授权确认",
+      "Hark is requesting approval confirmation",
+      "Hark meminta konfirmasi izin",
+    )),
+    "页面需要输入验证信息后才能继续" => Some(pick(
+      language,
+      "页面需要输入验证信息后才能继续",
+      "The page needs verification info to continue",
+      "Halaman memerlukan info verifikasi untuk melanjutkan",
+    )),
+    "页面需要授权或输入确认信息以继续" | "需要授权或输入确认信息以继续" => {
+      return generic;
+    }
+    _ => None,
+  };
+  if let Some(text) = known {
+    return text.to_string();
+  }
+  if let Some(rest) = cleaned.strip_prefix("等待确认：") {
+    let inner = approval_summary(rest, language);
+    return match norm_language(language) {
+      1 => format!("Waiting for confirmation: {inner}"),
+      _ => format!("Menunggu konfirmasi: {inner}"),
+    };
+  }
+  if cleaned.chars().any(|c| ('\u{3400}'..='\u{9fff}').contains(&c)) {
+    return generic;
   }
   cleaned
 }
@@ -414,22 +464,19 @@ pub fn approvals_text(summaries: &[String], language: u8, announce: bool) -> Not
     .first()
     .map(|s| preview_with_limit(s, false, language, APPROVAL_PREVIEW_MAX_CHARS))
     .unwrap_or_else(|| approval_summary("", language));
-  let waiting = match language {
+  let waiting = match norm_language(language) {
     1 => format!("{count} confirmations are waiting for you"),
-    2 => format!("Ada {count} permintaan konfirmasi menunggu Anda"),
-    _ => format!("有 {count} 项确认等待处理"),
+    _ => format!("Ada {count} permintaan konfirmasi menunggu Anda"),
   };
   let body = if count > 1 {
-    match language {
+    match norm_language(language) {
       1 => format!("{waiting}, including: {first_preview}"),
-      2 => format!("{waiting}, salah satunya: {first_preview}"),
-      _ => format!("{waiting}，其中一项：{first_preview}"),
+      _ => format!("{waiting}, salah satunya: {first_preview}"),
     }
   } else if announce {
-    match language {
+    match norm_language(language) {
       1 => format!("Your confirmation is needed: {first_preview}"),
-      2 => format!("Perlu konfirmasi Anda: {first_preview}"),
-      _ => format!("需要你确认：{first_preview}"),
+      _ => format!("Perlu konfirmasi Anda: {first_preview}"),
     }
   } else {
     first_preview
@@ -487,7 +534,7 @@ pub fn activity_text(language: u8) -> NotificationText {
 /// ini cara tercepat membuktikan tampilan terbuka bekerja di HP,
 /// tanpa menunggu Muse menjawab dulu.
 pub fn test_text(language: u8) -> NotificationText {
-  match language {
+  match norm_language(language) {
     1 => NotificationText {
       body: "AI reply notifications are enabled. Expand this notification to check the full detail.".to_string(),
       detail: "Test detail — if you can read this, expanded notifications work.\n\n\
@@ -504,7 +551,7 @@ pub fn test_text(language: u8) -> NotificationText {
         .to_string(),
       summary: Some("Test notification".to_string()),
     },
-    2 => NotificationText {
+    _ => NotificationText {
       body: "Notifikasi balasan AI aktif. Buka notifikasi ini untuk memeriksa detail utuhnya.".to_string(),
       detail: "Detail uji — kalau paragraf ini terbaca, tampilan terbuka sudah bekerja.\n\n\
         Paragraf ini memang sengaja panjang. Sebelum 0.9, Ant hanya pernah \
@@ -521,20 +568,6 @@ pub fn test_text(language: u8) -> NotificationText {
         .to_string(),
       summary: Some("Notifikasi uji".to_string()),
     },
-    _ => NotificationText {
-      body: "AI 回复通知已启用。展开这条通知可以检查完整详情。".to_string(),
-      detail: "测试详情——如果你能读到这一段，展开通知已经正常工作。\n\n\
-        这一段故意写得很长。在 0.9 之前，Ant 只发送简短的摘要，所以展开箭头后面什么都没有。\
-        现在完整文本会随通知一起发送，包括换行。\n\n\
-        [1/3] 单条消息会完整显示，不再在 80 个字符处截断。\n\
-        [2/3] 同一批次的多条消息会像这样编号，并保持顺序。\n\
-        [3/3] 待确认事项会列出全部请求，而不只是第一项。\n\n\
-        Android 仍然限制展开通知的高度，所以很长的回复可能无法一次全部显示。\
-        点击通知会打开聊天本身，那里始终有完整文本。\n\n\
-        这是测试详情的最后一行。能看到它，说明中间没有被截断。"
-        .to_string(),
-      summary: Some("通知测试".to_string()),
-    },
   }
 }
 
@@ -549,7 +582,7 @@ mod tests {
   #[test]
   fn preview_still_collapses_and_cuts_the_collapsed_snippet() {
     assert_eq!(preview("  第一行\n\n第二行  ", false, 0), "第一行 第二行");
-    assert_eq!(preview("   ", true, 0), "[收到图片/附件回复]");
+    assert_eq!(preview("   ", true, 0), "[Gambar atau lampiran diterima]");
     let long = "啊".repeat(90);
     let out = preview(&long, false, 0);
     assert_eq!(out.chars().count(), 81);
@@ -686,7 +719,7 @@ mod tests {
 
   #[test]
   fn approval_fallback_never_shows_the_chinese_default() {
-    for language in [1u8, 2] {
+    for language in [0u8, 1, 2] {
       let out = approvals_text(&["Muse 请求授权确认".to_string()], language, true);
       assert!(!out.detail.contains("请求授权"), "{}", out.detail);
       assert!(!out.body.contains("请求授权"), "{}", out.body);
@@ -719,7 +752,7 @@ mod tests {
     // Ketiga bahasa sama-sama punya detail panjangnya; Mandarin
     // memang jauh lebih padat per karakter.
     assert!(test_text(0).detail.chars().count() > 250);
-    for language in [1u8, 2] {
+    for language in [0u8, 1, 2] {
       assert!(test_text(language).detail.chars().count() > 600);
     }
   }

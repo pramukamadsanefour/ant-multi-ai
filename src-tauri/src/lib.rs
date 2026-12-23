@@ -995,14 +995,16 @@ async fn set_app_language(
   if !matches!(language.as_str(), "en" | "id" | "zh-CN") {
     return Err("Unsupported app language".to_string());
   }
+  // "zh-CN" hanya diterima untuk kompatibilitas pilihan lama, lalu
+  // dimigrasikan ke Indonesia: Mandarin tidak boleh tampil.
+  let language = if language == "en" { "en" } else { "id" }.to_string();
   app.state::<Arc<SessionManager>>().set_ui_language(&language);
 
   #[cfg(desktop)]
   {
     let (toggle, quit, tooltip) = match language.as_str() {
       "en" => ("Show / Hide Window", "Quit Ant Multi AI", "Ant Multi AI · AI Account Manager"),
-      "id" => ("Tampilkan / Sembunyikan Jendela", "Keluar dari Ant Multi AI", "Ant Multi AI · Pengelola Akun AI"),
-      _ => ("显示 / 隐藏窗口", "退出Ant Multi AI", "Ant Multi AI · AI 助手账号切换器"),
+      _ => ("Tampilkan / Sembunyikan Jendela", "Keluar dari Ant Multi AI", "Ant Multi AI · Pengelola Akun AI"),
     };
     let items = app.state::<TrayItems>();
     items.toggle.set_text(toggle).map_err(|err| err.to_string())?;

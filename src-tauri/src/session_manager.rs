@@ -3322,7 +3322,7 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
       .map((bt) => normWs(stripBaselineTail(bt)))
       .filter((s) => s.length >= 8);
     const lines = promptText.split('\n').map((l) => l.trim()).filter(Boolean);
-    const isFooterLine = (l) => l.includes('不要复述上方方括号标题') || l.includes('不要重复上方协议标签') || l.includes('不要重复以上协议标签');
+    const isFooterLine = (l) => l.includes('jangan ulangi judul dalam kurung siku') || l.includes('不要复述上方方括号标题') || l.includes('不要重复上方协议标签') || l.includes('不要重复以上协议标签');
     const promptNeedle = (lines.length >= 2 && isFooterLine(lines[lines.length - 1]))
       ? lines[lines.length - 2]
       : (lines.length > 0 ? lines[lines.length - 1] : promptText.trim());
@@ -3332,8 +3332,11 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
       return n40 && (!baselineMainNorm || !baselineMainNorm.includes(n40));
     }) || headCandidates[0] || '';
     const promptHead = headPick.slice(0, 48);
-    const endMarker = '（请直接回答「当前问题」，不要复述上方方括号标题）';
-    const baselineMarkerCount = baselineMainText ? (baselineMainText.split(endMarker).length - 1) : 0;
+    const endMarkers = ['(Jawab langsung pertanyaan saat ini; jangan ulangi judul dalam kurung siku di atas.)', '（请直接回答「当前问题」，不要复述上方方括号标题）'];
+    const endMarker = endMarkers[0];
+    const countEndMarkers = (txt) => txt ? endMarkers.reduce((n, m) => n + (txt.split(m).length - 1), 0) : 0;
+    const hasEndMarker = (txt) => Boolean(txt) && endMarkers.some((m) => txt.includes(m));
+    const baselineMarkerCount = countEndMarkers(baselineMainText);
     const baselineNeedleCount = (baselineMainText && promptNeedle) ? (baselineMainText.split(promptNeedle).length - 1) : 0;
     const baselineHeadCount = (baselineMainText && promptHead) ? (baselineMainText.split(promptHead).length - 1) : 0;
     const busyRe = /Researching\s+\w+|Searching\s+for\b|正在搜索|正在联网搜索|正在检索|正在读取|正在解析|正在加载|正在生成|正在处理|努力思考中|努力工作中/gi;
@@ -3927,9 +3930,9 @@ fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> String {
       const nt = normWs(s);
       if (nt.length >= 12 && promptNormWs.includes(nt)) return true;
       if (job.promptHead && s.includes(job.promptHead) && s.length <= promptNorm.length + 120) return true;
-      if (promptNorm.startsWith('[阶段要求]') && s.startsWith('[阶段要求]') && s.length <= promptNorm.length + 120) return true;
+      if (((promptNorm.startsWith('[阶段要求]') && s.startsWith('[阶段要求]')) || (promptNorm.startsWith('[Ketentuan tahap]') && s.startsWith('[Ketentuan tahap]'))) && s.length <= promptNorm.length + 120) return true;
       if (job.promptNeedle && s === job.promptNeedle && s.length <= promptNorm.length + 12) return true;
-      if ((s.includes('不要复述上方方括号标题') || s.includes('不要重复上方协议标签') || s.includes('不要重复以上协议标签')) && (s.includes('[当前问题]') || s.includes('[用户问题]') || s.includes('[当前群聊发言]'))) return true;
+      if ((s.includes('jangan ulangi judul dalam kurung siku') || s.includes('不要复述上方方括号标题') || s.includes('不要重复上方协议标签') || s.includes('不要重复以上协议标签')) && (s.includes('[Pertanyaan saat ini]') || s.includes('[当前问题]') || s.includes('[用户问题]') || s.includes('[当前群聊发言]'))) return true;
       return false;
     };
 
@@ -4093,10 +4096,15 @@ fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> String {
     const allNodes = rawNodeList.filter((el) => !isExcluded(el) && !isMessageWrapper(el) && isVisibleEl(el, 20, 12));
 
     const fullMain = extractCleanText(searchRoot, true);
-    const endMarker = '（请直接回答「当前问题」，不要复述上方方括号标题）';
-    const markerIdx = fullMain.lastIndexOf(endMarker);
+    const endMarkers = ['(Jawab langsung pertanyaan saat ini; jangan ulangi judul dalam kurung siku di atas.)', '（请直接回答「当前问题」，不要复述上方方括号标题）'];
+    const endMarker = endMarkers[0];
+    const countEndMarkers = (txt) => txt ? endMarkers.reduce((n, m) => n + (txt.split(m).length - 1), 0) : 0;
+    const hasEndMarker = (txt) => Boolean(txt) && endMarkers.some((m) => txt.includes(m));
+    const markerHit = endMarkers.map((m) => ({ idx: fullMain.lastIndexOf(m), len: m.length })).sort((a, b) => b.idx - a.idx)[0];
+    const markerIdx = markerHit.idx;
+    const markerLen = markerHit.len;
     const needleIdx = job.promptNeedle ? fullMain.lastIndexOf(job.promptNeedle) : -1;
-    const curMarkerCount = fullMain ? (fullMain.split(endMarker).length - 1) : 0;
+    const curMarkerCount = countEndMarkers(fullMain);
     const curNeedleCount = (fullMain && job.promptNeedle) ? (fullMain.split(job.promptNeedle).length - 1) : 0;
     const curHeadCount = (fullMain && job.promptHead) ? (fullMain.split(job.promptHead).length - 1) : 0;
     const hasNewMarker = curMarkerCount > (job.baselineMarkerCount || 0);
@@ -4123,7 +4131,7 @@ fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> String {
         const rawT = getNodeText(el);
         if (!rawT) continue;
         if (isBaselineNode(el) && (!hasNewUserTurn || isOldBaselineText(rawT))) continue;
-        if (matchesPromptSig(rawT) || (hasNewMarker && !isBaselineNode(el) && rawT.includes(endMarker))) {
+        if (matchesPromptSig(rawT) || (hasNewMarker && !isBaselineNode(el) && hasEndMarker(rawT))) {
           userIdx = i;
           break;
         }
@@ -4140,7 +4148,7 @@ fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> String {
           const v = (tNode.nodeValue || '').trim();
           if (!v) continue;
           if (isBaselineNode(p) && (!hasNewUserTurn || isOldBaselineText(v))) continue;
-          if (matchesPromptSig(v) || (hasNewMarker && !isBaselineNode(p) && v.includes(endMarker))) {
+          if (matchesPromptSig(v) || (hasNewMarker && !isBaselineNode(p) && hasEndMarker(v))) {
             userAnchorEl = p;
           }
         }
@@ -4304,7 +4312,7 @@ fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> String {
       if (!candidateText) {
         let sliceStart = -1;
         if (hasNewMarker && markerIdx >= 0) {
-          sliceStart = markerIdx + endMarker.length;
+          sliceStart = markerIdx + markerLen;
         } else if (hasNewNeedle && needleIdx >= 0) {
           sliceStart = needleIdx + job.promptNeedle.length;
         }
@@ -4761,7 +4769,10 @@ fn build_group_sync_latest_js(adapter: &SiteAdapterConfig, raw_user_content: &st
   try {
     const adapter = __ADAPTER__;
     const rawUserContent = __QUERY__;
-    const endMarker = '（请直接回答「当前问题」，不要复述上方方括号标题）';
+    const endMarkers = ['(Jawab langsung pertanyaan saat ini; jangan ulangi judul dalam kurung siku di atas.)', '（请直接回答「当前问题」，不要复述上方方括号标题）'];
+    const endMarker = endMarkers[0];
+    const countEndMarkers = (txt) => txt ? endMarkers.reduce((n, m) => n + (txt.split(m).length - 1), 0) : 0;
+    const hasEndMarker = (txt) => Boolean(txt) && endMarkers.some((m) => txt.includes(m));
 
     const isVisibleEl = (el, minW = 16, minH = 12) => {
       if (!el || !el.isConnected) return false;
@@ -4999,8 +5010,8 @@ fn build_group_sync_latest_js(adapter: &SiteAdapterConfig, raw_user_content: &st
       if (rawQ && s === rawQ) return true;
       const ns = normWs(s);
       if (rawQNorm && ns.length >= 12 && rawQNorm.includes(ns)) return true;
-      if ((s.includes('不要复述上方方括号标题') || s.includes('不要重复上方协议标签') || s.includes('不要重复以上协议标签')) && (s.includes('[当前问题]') || s.includes('[用户问题]') || s.includes('[当前群聊发言]'))) return true;
-      if (s.startsWith('[阶段要求]') && s.includes(endMarker)) return true;
+      if ((s.includes('jangan ulangi judul dalam kurung siku') || s.includes('不要复述上方方括号标题') || s.includes('不要重复上方协议标签') || s.includes('不要重复以上协议标签')) && (s.includes('[Pertanyaan saat ini]') || s.includes('[当前问题]') || s.includes('[用户问题]') || s.includes('[当前群聊发言]'))) return true;
+      if ((s.startsWith('[阶段要求]') || s.startsWith('[Ketentuan tahap]')) && hasEndMarker(s)) return true;
       return false;
     };
 
@@ -5038,7 +5049,7 @@ fn build_group_sync_latest_js(adapter: &SiteAdapterConfig, raw_user_content: &st
     if (!userAnchorEl) {
       for (let i = allNodes.length - 1; i >= 0; i--) {
         const rawT = getNodeText(allNodes[i]);
-        if (rawT && (rawT.includes(endMarker) || rawT.includes('[当前问题]') || rawT.includes('[阶段要求]'))) {
+        if (rawT && (hasEndMarker(rawT) || rawT.includes('[当前问题]') || rawT.includes('[Pertanyaan saat ini]') || rawT.includes('[阶段要求]') || rawT.includes('[Ketentuan tahap]'))) {
           userAnchorEl = allNodes[i];
           break;
         }
@@ -5051,7 +5062,7 @@ fn build_group_sync_latest_js(adapter: &SiteAdapterConfig, raw_user_content: &st
             const p = tNode.parentElement;
             if (!p || isExcluded(p)) continue;
             const v = (tNode.nodeValue || '').trim();
-            if (v && (v.includes(endMarker) || v.includes('[当前问题]') || v.includes('[阶段要求]'))) {
+            if (v && (hasEndMarker(v) || v.includes('[当前问题]') || v.includes('[Pertanyaan saat ini]') || v.includes('[阶段要求]') || v.includes('[Ketentuan tahap]'))) {
               userAnchorEl = p;
             }
           }
@@ -5161,7 +5172,7 @@ fn build_group_sync_latest_js(adapter: &SiteAdapterConfig, raw_user_content: &st
         if (userTurnBox && isBeforeUserAnchor(el)) continue;
         if (el.getAttribute('data-message-author-role') === 'user' || el.getAttribute('data-role') === 'user') continue;
         const rawT = getNodeText(el);
-        if (!rawT || rawT.includes('[阶段要求]') || rawT.includes(endMarker) || (qNeedle && rawT.includes(qNeedle))) continue;
+        if (!rawT || rawT.includes('[阶段要求]') || rawT.includes('[Ketentuan tahap]') || hasEndMarker(rawT) || (qNeedle && rawT.includes(qNeedle))) continue;
         const t = cleanChrome(rawT);
         if (!t || isPromptOverlap(t)) continue;
         text = t;
@@ -5973,7 +5984,7 @@ pub struct SessionManager {
   ui_zoom_percent: AtomicU16,
   protocol_capture: AtomicBool,
   main_window_focused: AtomicBool,
-  /// Bahasa UI: 0 = zh-CN, 1 = en, 2 = id (default aplikasi Indonesia).
+  /// Bahasa UI: 1 = en, 2 = id (default aplikasi Indonesia; kode lama 0 dinormalisasi ke id).
   ui_language: AtomicU8,
   notification_seq: std::sync::atomic::AtomicI32,
   notification_targets: std::sync::Mutex<HashMap<i32, NotificationClickTarget>>,
@@ -7014,24 +7025,23 @@ impl SessionManager {
   }
 
   pub fn set_ui_language(&self, language: &str) {
-    let code = match language {
-      "en" => 1,
-      "id" => 2,
-      _ => 0,
-    };
+    // Hanya Inggris/Indonesia; nilai lama lain (termasuk "zh-CN")
+    // dimigrasikan ke Indonesia.
+    let code = if language == "en" { 1 } else { 2 };
     self.ui_language.store(code, Ordering::Relaxed);
   }
 
   fn notification_text<'a>(
     &self,
-    chinese: &'a str,
+    _chinese: &'a str,
     english: &'a str,
     indonesian: &'a str,
   ) -> &'a str {
-    match self.ui_language.load(Ordering::Relaxed) {
-      1 => english,
-      2 => indonesian,
-      _ => chinese,
+    // Argumen Mandarin tinggal penanda historis, tidak pernah dipilih.
+    if self.ui_language.load(Ordering::Relaxed) == 1 {
+      english
+    } else {
+      indonesian
     }
   }
 
@@ -7170,7 +7180,6 @@ impl SessionManager {
             && (s.reply_notification_enabled || s.reply_sound_enabled),
           match self.ui_language.load(Ordering::Relaxed) {
             1 => "en",
-            0 => "zh-CN",
             _ => "id",
           }
           .to_string(),
@@ -7260,6 +7269,21 @@ impl SessionManager {
     account_uuid: Option<String>,
     group_id: Option<String>,
   ) {
+    // Judul notifikasi tidak boleh membawa alias penanda Mandarin
+    // ("待登录账号"/"已登录账号") atau nama provider Mandarin mentah.
+    let title = {
+      let en = self.ui_language.load(Ordering::Relaxed) == 1;
+      title
+        .replace(
+          "待登录账号",
+          if en { "Account not signed in" } else { "Akun belum login" },
+        )
+        .replace(
+          "已登录账号",
+          if en { "Signed-in account" } else { "Akun yang sudah login" },
+        )
+        .replace("小豆", "Xiaodou")
+    };
     let (show_popup, play_sound, only_when_background, is_same_chat) = {
       let locked = self.inner.lock().await;
       let settings = &locked.store.settings;
@@ -14365,7 +14389,7 @@ impl SessionManager {
       .into_iter()
       .rev()
       .map(|m| {
-        let speaker = if m.role == "user" { "用户" } else { "助手" };
+        let speaker = if m.role == "user" { "Pengguna" } else { "Asisten" };
         let snippet = m.content.trim().chars().take(600).collect::<String>();
         format!("{}: {}", speaker, snippet)
       })
@@ -14374,7 +14398,7 @@ impl SessionManager {
       None
     } else {
       Some(format!(
-        "以下是同一会话中的近期上下文，请承接语境继续回复用户最新问题：\n{}\n\n用户最新问题：{}",
+        "Berikut konteks terakhir dalam percakapan yang sama. Lanjutkan konteksnya dan jawab pertanyaan terbaru pengguna:\n{}\n\nPertanyaan terbaru pengguna: {}",
         history.join("\n"),
         latest_user_content
       ))
@@ -15296,7 +15320,7 @@ impl SessionManager {
       let last_remote_event_id = locked.store.cue_direct_chats[pos].last_remote_event_id.clone();
       let mut ctx_prompt = if key.provider_id.is_muse() || key.provider_id.is_external() {
         let base_p = if content.is_empty() && !atts.is_empty() {
-          "请查看并处理我上传的附件。"
+          "Lihat dan proses lampiran yang saya unggah."
         } else {
           content.as_str()
         };
@@ -15312,7 +15336,7 @@ impl SessionManager {
         let note_prefix = note_agent::build_note_index_prompt(&locked.store.notes);
         let base_user = ctx_prompt.take().unwrap_or_else(|| {
           if content.is_empty() && !atts.is_empty() {
-            "请查看并处理我上传的附件。".to_string()
+            "Lihat dan proses lampiran yang saya unggah.".to_string()
           } else {
             content.clone()
           }
@@ -15326,7 +15350,7 @@ impl SessionManager {
         let cu_prefix = crate::desktop_tools::build_desktop_control_prompt();
         let base_user = ctx_prompt.take().unwrap_or_else(|| {
           if content.is_empty() && !atts.is_empty() {
-            "请查看并处理我上传的附件。".to_string()
+            "Lihat dan proses lampiran yang saya unggah.".to_string()
           } else {
             content.clone()
           }
@@ -15337,7 +15361,7 @@ impl SessionManager {
       if let Some(ref attach_note) = cached_attach_note {
         let base_user = ctx_prompt.take().unwrap_or_else(|| {
           if content.is_empty() && !atts.is_empty() {
-            "请查看并处理我上传的附件。".to_string()
+            "Lihat dan proses lampiran yang saya unggah.".to_string()
           } else {
             content.clone()
           }
@@ -18035,8 +18059,8 @@ impl SessionManager {
         .accounts
         .iter()
         .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
-        .map(|a| format!("AI 单聊 · {}", a.alias))
-        .unwrap_or_else(|| "AI 单聊".to_string());
+        .map(|a| format!("Chat langsung AI · {}", a.alias))
+        .unwrap_or_else(|| "Chat langsung AI".to_string());
       let (records, read_payloads, store_mutated) =
         Self::apply_parsed_note_actions_locked(&mut locked.store, parsed, &source_label, allow_read_followup);
       if records.is_empty() {
@@ -18087,8 +18111,8 @@ impl SessionManager {
         .group_chats
         .iter()
         .find(|g| g.id == group_id)
-        .map(|g| format!("群聊 · {}", g.name))
-        .unwrap_or_else(|| "AI 群聊".to_string());
+        .map(|g| format!("Chat grup · {}", g.name))
+        .unwrap_or_else(|| "Chat grup AI".to_string());
       let (records, read_payloads, store_mutated) =
         Self::apply_parsed_note_actions_locked(&mut locked.store, parsed, &source_label, allow_read_followup);
       if records.is_empty() {
@@ -22828,7 +22852,7 @@ impl SessionManager {
               });
             let clean_content = content.trim().chars().take(20000).collect::<String>();
             let base_p = if clean_content.is_empty() && !attachments.is_empty() {
-              "请查看并处理我上传的附件。"
+              "Lihat dan proses lampiran yang saya unggah."
             } else {
               clean_content.as_str()
             };
@@ -28039,8 +28063,8 @@ impl SessionManager {
     #[cfg(desktop)]
     if let Some(main_win) = app.get_window("main") {
       let title = match group_name {
-        Some(name) if !name.trim().is_empty() => format!("{APP_TITLE} · 群聊 · {}", name.trim()),
-        _ => format!("{APP_TITLE} · 群聊"),
+        Some(name) if !name.trim().is_empty() => format!("{APP_TITLE} · Chat grup · {}", name.trim()),
+        _ => format!("{APP_TITLE} · Chat grup"),
       };
       let _ = main_win.set_title(&title);
     }
@@ -29617,7 +29641,7 @@ impl SessionManager {
         return Err("单条群聊消息不能超过 4000 字".to_string());
       }
       let effective_raw_content = if trimmed.is_empty() {
-        "请查看并处理我上传的附件。".to_string()
+        "Lihat dan proses lampiran yang saya unggah.".to_string()
       } else {
         trimmed.clone()
       };
@@ -30073,7 +30097,7 @@ impl SessionManager {
           .find(|m| m.role == "user" && (!m.content.trim().is_empty() || !m.media.is_empty()))
           .map(|m| {
             let c = if m.content.trim().is_empty() {
-              "请查看并处理我上传的附件。".to_string()
+              "Lihat dan proses lampiran yang saya unggah.".to_string()
             } else {
               m.content.clone()
             };
@@ -30844,16 +30868,19 @@ impl SessionManager {
     let mut idx = 0usize;
     for line in raw.trim().lines() {
       let t = line.trim();
+      // Kepala kesimpulan lama (Mandarin) dan baru (Indonesia) sama-sama
+      // dikenali; keluaran ke prompt selalu Indonesia.
       if let Some(inner) = t
         .strip_prefix("[本轮结论汇总")
+        .or_else(|| t.strip_prefix("[Ringkasan kesimpulan putaran ini"))
         .and_then(|s| s.strip_suffix(']'))
       {
         idx = 0;
         let topic = inner.trim_start_matches([' ', '·']).trim();
         out_lines.push(if topic.is_empty() {
-          "已有结论".to_string()
+          "Kesimpulan yang sudah ada".to_string()
         } else {
-          format!("已有结论（议题：{topic}）")
+          format!("Kesimpulan yang sudah ada (Topik: {topic})")
         });
         continue;
       }
@@ -30861,7 +30888,7 @@ impl SessionManager {
         if let Some(pos) = rest.find(": ") {
           if rest[..pos].contains('@') {
             idx += 1;
-            out_lines.push(format!("- 观点{idx}: {}", &rest[pos + 2..]));
+            out_lines.push(format!("- Poin {idx}: {}", &rest[pos + 2..]));
             continue;
           }
         }
@@ -30977,18 +31004,18 @@ impl SessionManager {
     let mut out_lines: Vec<String> = Vec::new();
     for line in base.lines() {
       let t = line.trim();
-      if t == "已有结论" {
-        out_lines.push("背景要点：".to_string());
+      if t == "Kesimpulan yang sudah ada" {
+        out_lines.push("Poin latar:".to_string());
         continue;
       }
       if let Some(inner) = t
-        .strip_prefix("已有结论（议题：")
-        .and_then(|s| s.strip_suffix('）'))
+        .strip_prefix("Kesimpulan yang sudah ada (Topik: ")
+        .and_then(|s| s.strip_suffix(')'))
       {
-        out_lines.push(format!("背景要点（{inner}）："));
+        out_lines.push(format!("Poin latar ({inner}):"));
         continue;
       }
-      if let Some(rest) = t.strip_prefix("- 观点") {
+      if let Some(rest) = t.strip_prefix("- Poin ") {
         if let Some(pos) = rest.find(": ") {
           if rest[..pos].chars().all(|c| c.is_ascii_digit()) {
             out_lines.push(format!("- {}", &rest[pos + 2..]));
@@ -31084,7 +31111,7 @@ impl SessionManager {
       let mut skill_lines = Vec::new();
       let mut total_chars = 0usize;
       for sk in &enabled_skills {
-        let line = format!("- 《{}》：{}", sk.name.trim(), sk.content.trim());
+        let line = format!("- {}: {}", sk.name.trim(), sk.content.trim());
         let count = line.chars().count();
         if total_chars + count > max_chars && !skill_lines.is_empty() {
           break;
@@ -31140,7 +31167,7 @@ impl SessionManager {
         Self::sanitize_history_assistant_text_with_limit(&qm.content, 2000)
       }?;
       let speaker = if qm.role == "user" {
-        "用户".to_string()
+        "Pengguna".to_string()
       } else {
         let raw_speaker = qm
           .sender
@@ -31150,9 +31177,9 @@ impl SessionManager {
         Self::format_safe_speaker_label(&raw_speaker, qm.sender.as_ref())
       };
       Some(if is_hark {
-        format!("引用内容（{speaker}）：\n{text}")
+        format!("Isi kutipan ({speaker}):\n{text}")
       } else {
-        format!("[引用消息（{speaker}）]\n{text}")
+        format!("[Pesan yang dikutip ({speaker})]\n{text}")
       })
     });
 
@@ -31202,9 +31229,9 @@ impl SessionManager {
             seen_speakers.insert(base_mk);
             mentioned_msg_ids.insert(latest.id.clone());
             mentioned_blocks.push(if is_hark {
-              format!("{safe_alias} 刚才的回复：\n{full_text}")
+              format!("Balasan terakhir {safe_alias}:\n{full_text}")
             } else {
-              format!("[提及成员「{safe_alias}」的最近回复]\n{full_text}")
+              format!("[Balasan terakhir anggota yang disebut \"{safe_alias}\"]\n{full_text}")
             });
           }
         }
@@ -31237,23 +31264,23 @@ impl SessionManager {
           }
           if !peer_labels.is_empty() {
             let topic = group.name.trim();
-            let peers_joined = peer_labels.join("、");
+            let peers_joined = peer_labels.join(", ");
             if is_hark {
               sys_sections.push(format!(
-                "当前为话题「{topic}」的多方讨论（其余参与方：{peers_joined}），请直接给出你的独立观点。"
+                "Ini diskusi banyak pihak tentang topik \"{topic}\" (peserta lain: {peers_joined}). Berikan pandangan mandirimu secara langsung."
               ));
             } else {
               sys_sections.push(format!(
-                "[多方讨论背景] 讨论主题：{topic}；同组其他参与方：{peers_joined}（后续如有其他参与方回复会一并附带供参考）。"
+                "[Latar diskusi banyak pihak] Topik diskusi: {topic}; peserta lain dalam grup: {peers_joined} (balasan peserta lain berikutnya akan dilampirkan sebagai referensi)."
               ));
             }
           }
         }
         if let Some(role) = my_role {
-          sys_sections.push(format!("请侧重从「{role}」视角回答。"));
+          sys_sections.push(format!("Fokuslah menjawab dari sudut pandang \"{role}\"."));
         }
         if let Some(ref cue_rp) = cue_agent_role_prompt {
-          sys_sections.push(format!("[角色设定]\n{cue_rp}"));
+          sys_sections.push(format!("[Pengaturan peran]\n{cue_rp}"));
         }
         if has_shared_ctx {
           let ctx_snip = if is_hark {
@@ -31261,12 +31288,12 @@ impl SessionManager {
           } else {
             Self::sanitize_shared_context_for_prompt(&group.shared_context)
           };
-          sys_sections.push(format!("参考背景：\n{ctx_snip}"));
+          sys_sections.push(format!("Bahan latar:\n{ctx_snip}"));
         }
         if !enabled_skills.is_empty() {
           let skill_lines = format_skill_lines(4000);
           if !skill_lines.is_empty() {
-            sys_sections.push(format!("回答要求：\n{}", skill_lines.join("\n")));
+            sys_sections.push(format!("Ketentuan jawaban:\n{}", skill_lines.join("\n")));
           }
         }
       }
@@ -31318,9 +31345,9 @@ impl SessionManager {
           .collect::<Vec<_>>();
         if !delta_lines.is_empty() {
           let header = if is_hark {
-            "群内其他成员最近回复："
+            "Balasan terakhir anggota lain di grup:"
           } else {
-            "[其他成员增量回复]"
+            "[Balasan tambahan anggota lain]"
           };
           user_sections.push(format!("{header}\n{}", delta_lines.join("\n")));
         }
@@ -31335,7 +31362,7 @@ impl SessionManager {
         ));
       }
 
-      user_sections.push(format!("问题：\n{clean_question}"));
+      user_sections.push(format!("Pertanyaan:\n{clean_question}"));
       let system_section = sys_sections.join("\n\n");
       let user_section = user_sections.join("\n\n");
       let full_prompt = if system_section.is_empty() {
@@ -31375,7 +31402,7 @@ impl SessionManager {
             if snip.is_empty() {
               None
             } else {
-              Some(format!("- 提问: {snip}"))
+              Some(format!("- Pertanyaan: {snip}"))
             }
           } else {
             let snip = Self::sanitize_history_assistant_text_with_limit(&m.content, 400)?;
@@ -31406,15 +31433,15 @@ impl SessionManager {
     if needs_full_sync {
       if let Some(role) = my_role {
         if is_commander_stage && is_hark {
-          sys_sections.push(format!("请侧重从「{role}」视角处理。"));
+          sys_sections.push(format!("Fokuslah menangani dari sudut pandang \"{role}\"."));
         } else {
           sys_sections.push(format!(
-            "[回答视角偏好]\n请重点从「{role}」视角进行分析与解答。"
+            "[Sudut pandang jawaban]\nFokuslah menganalisis dan menjawab dari sudut pandang \"{role}\"."
           ));
         }
       }
       if let Some(ref cue_rp) = cue_agent_role_prompt {
-        sys_sections.push(format!("[角色设定]\n{cue_rp}"));
+        sys_sections.push(format!("[Pengaturan peran]\n{cue_rp}"));
       }
       if has_shared_ctx {
         let ctx_snip = if is_hark {
@@ -31423,28 +31450,28 @@ impl SessionManager {
           Self::sanitize_shared_context_for_prompt(&group.shared_context)
         };
         if is_commander_stage && is_hark {
-          sys_sections.push(format!("参考背景：\n{ctx_snip}"));
+          sys_sections.push(format!("Bahan latar:\n{ctx_snip}"));
         } else {
-          sys_sections.push(format!("[背景资料]\n{ctx_snip}"));
+          sys_sections.push(format!("[Bahan latar]\n{ctx_snip}"));
         }
       }
       if !enabled_skills.is_empty() {
         let skill_lines = format_skill_lines(4000);
         if !skill_lines.is_empty() {
           if is_commander_stage && is_hark {
-            sys_sections.push(format!("输出要求：\n{}", skill_lines.join("\n")));
+            sys_sections.push(format!("Ketentuan keluaran:\n{}", skill_lines.join("\n")));
           } else {
-            sys_sections.push(format!("[输出规范]\n{}", skill_lines.join("\n")));
+            sys_sections.push(format!("[Ketentuan keluaran]\n{}", skill_lines.join("\n")));
           }
         }
       }
     } else if has_shared_ctx || !enabled_skills.is_empty() || my_role.is_some() {
-      sys_sections.push("（请继续遵循本会话已提供的背景资料与输出规范）".to_string());
+      sys_sections.push("(Tetap ikuti bahan latar dan ketentuan keluaran yang sudah diberikan dalam percakapan ini.)".to_string());
     }
 
     if !is_commander_stage {
       if let Some(stage_inst) = stage_clean {
-        sys_sections.push(format!("[阶段要求]\n{stage_inst}"));
+        sys_sections.push(format!("[Ketentuan tahap]\n{stage_inst}"));
       }
     }
     let include_note_section = !is_commander_stage || !(is_hark || hop_depth == 0);
@@ -31466,11 +31493,11 @@ impl SessionManager {
       }
       if !history_lines.is_empty() && (!is_commander_stage || hop_depth == 0) {
         if is_commander_stage && is_hark {
-          user_sections.push(format!("此前讨论背景：\n{}", history_lines.join("\n")));
+          user_sections.push(format!("Latar diskusi sebelumnya:\n{}", history_lines.join("\n")));
         } else if is_hark {
-          user_sections.push(format!("此前讨论参考：\n{}", history_lines.join("\n")));
+          user_sections.push(format!("Referensi diskusi sebelumnya:\n{}", history_lines.join("\n")));
         } else {
-          user_sections.push(format!("[上文纪要]\n{}", history_lines.join("\n")));
+          user_sections.push(format!("[Ringkasan percakapan sebelumnya]\n{}", history_lines.join("\n")));
         }
       }
     }
@@ -31485,10 +31512,10 @@ impl SessionManager {
             .map(|a| format!("@{}", Self::format_disambiguated_member_mention_token(m, &a, &member_pairs)))
         })
         .collect::<Vec<_>>()
-        .join("、");
+        .join(", ");
       if !other_names.is_empty() {
         user_sections.push(format!(
-          "[接力标记说明]\n如需接力给其他成员继续处理，请在回答末尾原样附上完整 @标记（可选：{other_names}，同名成员需保留括号后缀）；无需接力则不要写 @。"
+          "[Penjelasan penanda estafet]\nBila perlu meneruskan ke anggota lain untuk melanjutkan, lampirkan penanda @ lengkap persis seperti aslinya di akhir jawaban (pilihan: {other_names}; untuk anggota yang namanya sama, pertahankan akhiran dalam kurung). Bila tidak perlu estafet, jangan tulis @."
         ));
       }
     }
@@ -31508,7 +31535,7 @@ impl SessionManager {
       }
 
       user_sections.push(format!(
-        "[当前问题]\n{}\n（请直接回答「当前问题」，不要复述上方方括号标题）",
+        "[Pertanyaan saat ini]\n{}\n(Jawab langsung pertanyaan saat ini; jangan ulangi judul dalam kurung siku di atas.)",
         clean_question
       ));
     }
@@ -32150,17 +32177,20 @@ impl SessionManager {
     let lines: Vec<String> = media
       .iter()
       .filter_map(|m| {
-        let disp_name = m.name.as_deref().unwrap_or("附件");
+        let disp_name = m.name.as_deref().unwrap_or("lampiran");
         let mime = m.mime_type.as_deref().unwrap_or("application/octet-stream");
         if let Some(abs_path) = m
           .text_preview
           .as_deref()
-          .and_then(|s| s.strip_prefix("本地大文件路径："))
+          .and_then(|s| {
+            s.strip_prefix("本地大文件路径：")
+              .or_else(|| s.strip_prefix("Jalur berkas besar lokal: "))
+          })
           .map(str::trim)
           .filter(|s| !s.is_empty())
         {
           return Some(format!(
-            "- {} ({}, {}, 未经 Base64 上传，请使用本地工具读取) => {}",
+            "- {} ({}, {}, tidak diunggah lewat Base64; baca dengan alat lokal) => {}",
             disp_name, m.kind, mime, abs_path
           ));
         }
@@ -32184,7 +32214,7 @@ impl SessionManager {
     if lines.is_empty() {
       None
     } else {
-      Some(format!("[本地附件文件路径]\n{}", lines.join("\n")))
+      Some(format!("[Jalur berkas lampiran lokal]\n{}", lines.join("\n")))
     }
   }
 
@@ -32216,7 +32246,7 @@ impl SessionManager {
             mime_type: Some(resolved_mime),
             name: Some(att.name.clone()),
             local_path: None,
-            text_preview: Some(format!("本地大文件路径：{abs_path}")),
+            text_preview: Some(format!("Jalur berkas besar lokal: {abs_path}")),
             size_bytes: Some(att.size as u64),
             sync_blob_sha256: None,
           });
@@ -33521,7 +33551,7 @@ impl SessionManager {
           Some(fb.to_string())
         } else {
           let clipped: String = att.content.trim().chars().take(6000).collect();
-          let header = stage_instruction.unwrap_or("请完整阅读以下附加资料并给出回答：");
+          let header = stage_instruction.unwrap_or("Baca lengkap bahan lampiran berikut, lalu berikan jawaban:");
           Some(format!("{header}\n\n[{}]\n{clipped}", att.filename))
         }
       }
@@ -33567,7 +33597,7 @@ impl SessionManager {
     {
       let notes = user_uploads
         .iter()
-        .map(|u| format!("[用户附件: {} ({}, {} bytes)]", u.name, u.mime_type, u.size))
+        .map(|u| format!("[Lampiran pengguna: {} ({}, {} byte)]", u.name, u.mime_type, u.size))
         .collect::<Vec<_>>()
         .join("\n");
       format!("{}\n\n{notes}", base_prompt.trim())
@@ -34686,7 +34716,7 @@ impl SessionManager {
               .iter()
               .map(|(att, path)| {
                 format!(
-                  "[用户附加本地文件: {} ({}, {})]",
+                  "[Berkas lokal lampiran pengguna: {} ({}, {})]",
                   path.display(),
                   att.name,
                   att.mime_type
@@ -35713,9 +35743,9 @@ impl SessionManager {
       let is_external = member_key.provider_id.is_external();
       let (stage_inst, fallback_stage_inst, attachment) = if *idx == 0 {
         let s = if is_hark {
-          "请针对「当前问题」给出清晰完整的初始方案与关键依据，请直接在回复正文完整输出内容，不要省略。".to_string()
+          "Berikan rancangan awal yang jelas dan lengkap beserta bukti kuncinya untuk \"pertanyaan saat ini\". Tulis isi lengkapnya langsung di badan balasan, jangan diringkas.".to_string()
         } else {
-          "请针对「当前问题」给出清晰完整的初始方案与关键依据。".to_string()
+          "Berikan rancangan awal yang jelas dan lengkap beserta bukti kuncinya untuk \"pertanyaan saat ini\".".to_string()
         };
         (s, None, None)
       } else {
@@ -35724,11 +35754,11 @@ impl SessionManager {
           .enumerate()
           .map(|(i, (speaker, text))| {
             let clean_label = if is_hark {
-              format!("草稿要点{}", i + 1)
+              format!("Poin draf {}", i + 1)
             } else if speaker.contains('@') {
-              format!("阶段{}初稿", i + 1)
+              format!("Draf tahap {}", i + 1)
             } else {
-              format!("前稿（{speaker}）")
+              format!("Draf sebelumnya ({speaker})")
             };
             format!("### {clean_label}\n{}", text.trim())
           })
@@ -35739,17 +35769,17 @@ impl SessionManager {
           if is_hark {
             if stage_label.as_deref() == Some("综合定稿") {
               format!(
-                "请结合以下待完善方案与修改建议，为我整理输出最终可直接落地的完整结论，请直接在回复正文完整输出内容，不要省略：\n{body}"
+                "Gabungkan rancangan yang perlu disempurnakan dan saran perbaikan berikut, lalu susun kesimpulan akhir yang lengkap dan siap diterapkan. Tulis isi lengkapnya langsung di badan balasan, jangan diringkas:\n{body}"
               )
             } else {
               format!(
-                "以下是一份待完善的方案要点，请直接为我指出其中的漏洞、边界风险与遗漏并给出具体修改建议，请直接在回复正文完整输出内容，不要省略：\n{body}"
+                "Berikut poin-poin rancangan yang perlu disempurnakan. Tunjukkan langsung celah, risiko batas, dan kekurangannya, lalu berikan saran perbaikan yang konkret. Tulis isi lengkapnya langsung di badan balasan, jangan diringkas:\n{body}"
               )
             }
           } else if stage_label.as_deref() == Some("综合定稿") {
-            format!("请结合以下初稿与审阅意见，整合输出最终可直接落地的完整结论：\n{body}")
+            format!("Gabungkan draf awal dan masukan peninjauan berikut, lalu keluarkan kesimpulan akhir yang lengkap dan siap diterapkan:\n{body}")
           } else {
-            format!("请检查以下初稿中的漏洞、边界风险与遗漏，并给出具体修正建议：\n{body}")
+            format!("Periksa celah, risiko batas, dan kekurangan pada draf awal berikut, lalu berikan saran perbaikan yang konkret:\n{body}")
           }
         };
 
@@ -35761,20 +35791,20 @@ impl SessionManager {
           let attachment_note = if is_hark {
             if stage_label.as_deref() == Some("综合定稿") {
               format!(
-                "请完整阅读我附带的 `{filename}` 文档（内含前期方案与修改建议），为我整理输出最终可直接落地的完整结论，请直接在回复正文完整输出内容，不要省略。"
+                "Baca lengkap dokumen `{filename}` yang saya lampirkan (berisi rancangan sebelumnya dan saran perbaikan), lalu susun kesimpulan akhir yang lengkap dan siap diterapkan. Tulis isi lengkapnya langsung di badan balasan, jangan diringkas."
               )
             } else {
               format!(
-                "请完整阅读我附带的 `{filename}` 文档（内含待完善的方案要点），直接为我指出其中的漏洞、边界风险与遗漏并给出具体修改建议，请直接在回复正文完整输出内容，不要省略。"
+                "Baca lengkap dokumen `{filename}` yang saya lampirkan (berisi poin rancangan yang perlu disempurnakan), lalu tunjukkan langsung celah, risiko batas, dan kekurangannya serta berikan saran perbaikan yang konkret. Tulis isi lengkapnya langsung di badan balasan, jangan diringkas."
               )
             }
           } else if stage_label.as_deref() == Some("综合定稿") {
             format!(
-              "请完整阅读附件 `{filename}` 中的初稿与审阅意见，整合输出最终可直接落地的完整结论。"
+              "Baca lengkap draf awal dan masukan peninjauan dalam lampiran `{filename}`, lalu keluarkan kesimpulan akhir yang lengkap dan siap diterapkan."
             )
           } else {
             format!(
-              "请完整阅读附件 `{filename}` 中的前期方案内容，检查其中的漏洞、边界风险与遗漏，并给出具体修正建议。"
+              "Baca lengkap isi rancangan sebelumnya dalam lampiran `{filename}`, periksa celah, risiko batas, dan kekurangannya, lalu berikan saran perbaikan yang konkret."
             )
           };
           let truncated_body: String = full_prev_summary
@@ -35782,7 +35812,7 @@ impl SessionManager {
             .take(REVIEW_FALLBACK_CHAR_LIMIT)
             .collect();
           let fallback_body = if char_count > REVIEW_FALLBACK_CHAR_LIMIT {
-            format!("{truncated_body}\n...(后续超长内容已略)")
+            format!("{truncated_body}\n...(isi lanjutan yang terlalu panjang dipotong)")
           } else {
             truncated_body
           };
@@ -35854,7 +35884,7 @@ impl SessionManager {
   ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
     let stage_hint = if hop_depth > 0 {
-      Some(format!("A2A 接力第 {hop_depth} 跳"))
+      Some(format!("Estafet A2A lompatan {hop_depth}"))
     } else {
       None
     };
@@ -35935,7 +35965,7 @@ impl SessionManager {
         &eligible_members,
       );
       let next_hop = hop_depth + 1;
-      let stage_label = format!("A2A 接力 #{next_hop}");
+      let stage_label = format!("Estafet A2A #{next_hop}");
       let mut next_visited = active_visited.clone();
       for k in &next_targets {
         if !next_visited.contains(k) {
@@ -35946,7 +35976,7 @@ impl SessionManager {
       let ts = now_ms();
       let snippet: String = reply_text.trim().chars().take(2000).collect();
       let relay_prompt = format!(
-        "请接力回应上一跳「{speaker_alias}」的协作结果：\n{snippet}"
+        "Lanjutkan estafet: tanggapi hasil kerja sama lompatan sebelumnya dari \"{speaker_alias}\":\n{snippet}"
       );
       let mut spawned = Vec::with_capacity(next_targets.len());
       for (offset, target_key) in next_targets.into_iter().enumerate() {
@@ -37918,12 +37948,12 @@ mod tests {
       )
       .await
       .unwrap();
-    assert!(p1.contains("请侧重从「审查并发与边界条件」视角回答。"));
-    assert!(p1.contains("参考背景：\n核心约束：低内存，禁止写注释"));
-    assert!(p1.contains("回答要求：\n- 《简洁输出》：只输出结论与风险"));
+    assert!(p1.contains("Fokuslah menjawab dari sudut pandang \"审查并发与边界条件\"."));
+    assert!(p1.contains("Bahan latar:\n核心约束：低内存，禁止写注释"));
+    assert!(p1.contains("Ketentuan jawaban:\n- 简洁输出: 只输出结论与风险"));
     assert!(!p1.contains("不应注入此条技能"));
-    assert!(!p1.contains("[上文纪要]"));
-    assert!(p1.contains("问题：\n请评审"));
+    assert!(!p1.contains("[Ringkasan percakapan sebelumnya]"));
+    assert!(p1.contains("Pertanyaan:\n请评审"));
     assert!(!p1.contains("@架构师-小明"));
     assert!(!p1.contains("协同"));
     assert!(!p1.contains("分工"));
@@ -37963,7 +37993,7 @@ mod tests {
       .build_turn_prompt_for_member(&group_id, &k2, 22, "msg-a-2", "msg-u-1", "重连后继续", None, 0)
       .await
       .unwrap();
-    assert!(p3.contains("参考背景：\n核心约束：低内存，禁止写注释"));
+    assert!(p3.contains("Bahan latar:\n核心约束：低内存，禁止写注释"));
 
     let new_skill = vec![GroupSharedSkill {
       id: "sk1".to_string(),
@@ -37990,7 +38020,7 @@ mod tests {
       .build_turn_prompt_for_member(&group_id, &k2, 11, "msg-a-2", "msg-u-1", "检查新上下文", None, 0)
       .await
       .unwrap();
-    assert!(p4.contains("参考背景：\n新上下文：已通过压力测试"));
+    assert!(p4.contains("Bahan latar:\n新上下文：已通过压力测试"));
 
     {
       let mut locked = mgr.inner.lock().await;
@@ -38009,8 +38039,8 @@ mod tests {
       )
       .await
       .unwrap();
-    assert!(p5.contains("[阶段要求]\n请做交叉评审"));
-    assert!(p5.contains("[背景资料]\n新上下文：已通过压力测试"));
+    assert!(p5.contains("[Ketentuan tahap]\n请做交叉评审"));
+    assert!(p5.contains("[Bahan latar]\n新上下文：已通过压力测试"));
     assert!(p5.contains("- 资深架构-大明: 建议保持上限 2 并发以控制内存"));
     assert!(p5.contains("- 离职成员-旧名: 历史保留正文内容"));
 
@@ -38137,8 +38167,8 @@ mod tests {
       .build_turn_prompt_for_member("g-hybrid-1", &api_key, 0, "m1", "u1", "开始评审", None, 0)
       .await
       .unwrap();
-    assert!(sys.contains("[背景资料]\n背景约束：低功耗"));
-    assert!(usr.contains("[接力标记说明]"));
+    assert!(sys.contains("[Bahan latar]\n背景约束：低功耗"));
+    assert!(usr.contains("[Penjelasan penanda estafet]"));
     assert!(full.contains("ClaudeCLI"));
 
     let wf_snap = mgr
@@ -38168,7 +38198,7 @@ mod tests {
     );
     assert_eq!(
       sanitized,
-      "核心约束：低内存\n已有结论（议题：可以帮我做什么）\n- 观点1: 回复一\n- 观点2: 回复二\n- 备注: 保留"
+      "核心约束：低内存\nKesimpulan yang sudah ada (Topik: 可以帮我做什么)\n- Poin 1: 回复一\n- Poin 2: 回复二\n- 备注: 保留"
     );
     let mut muse_healthy = make_test_account(
       ProviderId::muse(),
@@ -39525,7 +39555,7 @@ mod tests {
       .build_turn_prompt_for_member(&group_id, &k_hark, 1, "a2-hark", "u2-ask", "@Hark1 请看下", None, 0)
       .await
       .unwrap();
-    assert!(p_delta.contains("群内其他成员最近回复："));
+    assert!(p_delta.contains("Balasan terakhir anggota lain di grup:"));
     assert!(p_delta.contains("- Muse1: "));
     assert!(p_delta.contains("- alice: 邮箱成员建议补充超时重试"));
     assert!(!p_delta.contains("@example.com"));
@@ -39543,7 +39573,7 @@ mod tests {
       )
       .await
       .unwrap();
-    assert!(p_mention.contains("Muse1 刚才的回复："));
+    assert!(p_mention.contains("Balasan terakhir Muse1:"));
     assert!(p_mention.contains("结尾关键结论-M701"));
     assert!(!p_mention.contains("- Muse1: "));
     assert!(p_mention.contains("- alice: 邮箱成员建议补充超时重试"));
@@ -39590,7 +39620,7 @@ mod tests {
       .build_turn_prompt_for_member(&group_id, &k_hark, 1, "a2-hark", "u2-ask", "@Hark1 评价一下", None, 0)
       .await
       .unwrap();
-    assert!(p_quote.contains("引用内容（Muse1）："));
+    assert!(p_quote.contains("Isi kutipan (Muse1):"));
     assert!(p_quote.contains("结尾关键结论-M701"));
     assert!(!p_quote.contains("alice"));
 
@@ -39608,10 +39638,10 @@ mod tests {
       .build_turn_prompt_for_member(&group_id, &k_muse, 1, "a1-first", "u1-first", "首轮提问正文", None, 0)
       .await
       .unwrap();
-    assert!(p_first_round.contains("[多方讨论背景] 讨论主题：并行互看测试群"));
-    assert!(p_first_round.contains("同组其他参与方：alice、Hark1"));
+    assert!(p_first_round.contains("[Latar diskusi banyak pihak] Topik diskusi: 并行互看测试群"));
+    assert!(p_first_round.contains("peserta lain dalam grup: alice, Hark1"));
     assert!(!p_first_round.contains("@example.com"));
-    assert!(p_first_round.contains("问题：\n首轮提问正文"));
+    assert!(p_first_round.contains("Pertanyaan:\n首轮提问正文"));
 
     let _ = std::fs::remove_dir_all(&temp_dir);
   }

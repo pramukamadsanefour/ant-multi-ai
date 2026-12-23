@@ -1,7 +1,11 @@
 import { english } from "./locales/en";
 import { indonesian } from "./locales/id";
 
-export type AppLanguage = "zh-CN" | "en" | "id";
+// Bahasa aplikasi hanya Indonesia/Inggris (aturan Kakak 2026-12-13,
+// ditegaskan lagi 2026-12-24): Mandarin tidak boleh tampil dalam
+// keadaan apa pun, jadi mode zh-CN lama dihapus dan pilihan tersimpan
+// "zh-CN" dimigrasikan ke Indonesia saat aplikasi dibuka.
+export type AppLanguage = "en" | "id";
 
 const LANGUAGE_STORAGE_KEY = "maam_language";
 
@@ -10,13 +14,16 @@ const LANGUAGE_STORAGE_KEY = "maam_language";
 const indonesianTable: Readonly<Record<string, string>> = indonesian;
 const englishTable: Readonly<Record<string, string>> = english;
 
-// Rantai fallback (instruksi Kakak 2026-12-13): bahasa id yang kuncinya
-// belum diterjemahkan jatuh ke Inggris, TIDAK PERNAH ke Mandarin sumber.
-// Urutan tabel yang dicoba untuk bahasa aktif.
+const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+
+// Rantai fallback: bahasa id yang kuncinya belum diterjemahkan jatuh
+// ke Inggris, TIDAK PERNAH ke Mandarin sumber. Kunci yang hilang di
+// kedua tabel pun tidak dikembalikan apa adanya bila mengandung CJK:
+// t()/tHtml() meneruskannya ke tBackend() yang jaring pengamannya
+// berbahasa Inggris (lihat bawah).
 function translationChain(): ReadonlyArray<Readonly<Record<string, string>>> {
   if (language === "id") return [indonesianTable, englishTable];
-  if (language === "en") return [englishTable];
-  return [];
+  return [englishTable];
 }
 
 function lookupTranslation(source: string): string | undefined {
@@ -29,7 +36,12 @@ function lookupTranslation(source: string): string | undefined {
 function loadLanguage(): AppLanguage {
   try {
     const saved = localStorage.getItem(LANGUAGE_STORAGE_KEY);
-    if (saved === "zh-CN" || saved === "en" || saved === "id") return saved;
+    if (saved === "en" || saved === "id") return saved;
+    if (saved) {
+      // Pilihan lama (termasuk "zh-CN") dimigrasikan ke Indonesia dan
+      // ditulis ulang supaya tidak ada jalur yang menghidupkannya lagi.
+      localStorage.setItem(LANGUAGE_STORAGE_KEY, "id");
+    }
   } catch {
   }
   // Aplikasi Indonesia: pertama kali (belum ada pilihan tersimpan) = id.
@@ -45,11 +57,11 @@ export function getLanguage(): AppLanguage {
 }
 
 export function setLanguage(next: AppLanguage): void {
-  language = next;
-  document.documentElement.lang = next;
+  language = next === "en" ? "en" : "id";
+  document.documentElement.lang = language;
   document.title = "Ant Multi AI";
   try {
-    localStorage.setItem(LANGUAGE_STORAGE_KEY, next);
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
   } catch {
   }
 }
@@ -73,17 +85,23 @@ function interpolate(message: string, values: MessageValue[]): string {
 }
 
 export function t(source: string, ...values: MessageValue[]): string {
-  const message = lookupTranslation(source) ?? source;
+  const translated = lookupTranslation(source);
+  if (translated !== undefined) return interpolate(translated, values);
+  // Kunci hilang: sumber non-CJK (mis. teks Indonesia yang ditulis
+  // langsung) tampil apa adanya; sumber CJK tidak pernah tampil —
+  // diterjemahkan lewat tabel backend atau jaring pengaman Inggris.
+  const message = CJK_RE.test(source) ? tBackend(source) : source;
   return interpolate(message, values);
 }
 
 export function tHtml(source: string, ...values: MessageValue[]): string {
   const translated = lookupTranslation(source);
-  const message = translated !== undefined ? escapeHtml(translated) : source;
+  if (translated !== undefined) {
+    return interpolate(escapeHtml(translated), values);
+  }
+  const message = CJK_RE.test(source) ? escapeHtml(tBackend(source)) : source;
   return interpolate(message, values);
 }
-
-const CJK_RE = /[\u4e00-\u9fff]/;
 
 const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "每日上限": "Daily limit",
@@ -836,6 +854,120 @@ const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "消息已发出，等待服务端响应…": "Message sent; waiting for the server to respond…",
   "消息已填入但未能自动触发发送，请前往该账号页面检查输入框": "Message filled in but auto-send failed; open that account page and check the input box",
   "未检测到发送请求发出，请检查该账号登录或网络状态后重试": "No send request detected; check that account's sign-in or network status and retry",
+  // Audit 2026-12-24: permukaan tampil yang lolos audit lama
+  "无法打开文件选择器": "Could not open the file picker",
+  "仅账号管理页可以查看通知状态": "Only Account Manager can view notification status",
+  "仅账号管理页可以检查通知": "Only Account Manager can check notifications",
+  "仅账号管理页可以请求通知权限": "Only Account Manager can request notification permission",
+  "仅账号管理页可以修改通知设置": "Only Account Manager can change notification settings",
+  "仅账号管理页可以打开电池设置": "Only Account Manager can open battery settings",
+  "继续": "Continue",
+  "已执行桌面操作，等待继续…": "Desktop action done, waiting to continue…",
+  "页面需要授权或输入确认信息以继续": "The page needs approval or confirmation info to continue",
+  "Cue 需要授权确认": "Cue needs approval confirmation",
+  "电脑控制授权": "Computer control approval",
+  "允许本次": "Allow this time",
+  "本轮允许同类": "Allow similar this round",
+  "步数上限确认": "Step limit confirmation",
+  "本次不限步数": "No step limit this time",
+  "停止任务": "Stop task",
+  "未找到对应的笔记操作记录": "Note action record not found",
+  "账号资料标识无效": "Invalid account profile ID",
+  "当前平台不支持复制 Cookie": "Copying cookies is not supported on this platform",
+  "未找到可用的账号": "No available account found",
+  "Cookie 读取队列不可用": "Cookie read queue unavailable",
+  "主窗口不存在": "Main window does not exist",
+  "该账号的会话资料正忙，请稍后重试": "This account's session profile is busy. Please retry shortly.",
+  "无法打开该账号的会话资料，请重试": "Could not open this account's session profile. Please retry.",
+  "无法创建 Cookie 导入视图，请重试": "Could not create the cookie import view. Please retry.",
+  "当前平台不支持导入 Cookie": "Importing cookies is not supported on this platform",
+  "当前设备系统 WebView 不支持独立会话隔离": "This device's system WebView does not support isolated sessions",
+  "当前平台暂不支持协议 Cookie 读取": "Protocol cookie reading is not supported on this platform yet",
+  "未找到对应的下载文件记录": "Download record not found",
+  "账号不存在，已阻止加载": "Account does not exist; loading blocked",
+  "页面加载失败，请检查该账号的代理地址和连接": "Page failed to load. Check this account's proxy address and connection.",
+  "页面加载超时，请检查该账号的代理地址和连接": "Page load timed out. Check this account's proxy address and connection.",
+  "账号资料正在清理": "Account profile is being cleaned up",
+  "后台常驻窗口数已达上限，请减少当前群聊或活跃会话后重试": "Background window limit reached. Close some group chats or active sessions and retry.",
+  "移动端暂不支持本地 CLI 成员": "Local CLI members are not supported on mobile yet",
+  "无法向该账号页面注入消息脚本": "Could not inject the message script into this account page",
+  "向该账号发送消息失败": "Failed to send the message to this account",
+  "页面视图已关闭或刷新，连接中断": "Page view was closed or refreshed; connection interrupted",
+  "发送后页面仍在发送中未发出，请切换至该账号页面检查网络后重试": "The page is still sending. Switch to this account page, check the network, and retry.",
+  "已取消交互输入": "Interactive input cancelled",
+  "等待交互确认超时，请重试或前往网页端处理": "Timed out waiting for confirmation. Retry or handle it on the web page.",
+  "检测到授权确认弹窗，请前往该账号页面点击允许": "Approval popup detected. Go to this account page and tap Allow.",
+  "生成回复失败": "Failed to generate a reply",
+  "等待回复超时，请切换至该账号页面查看详情": "Timed out waiting for a reply. Switch to this account page for details.",
+  "前序评审阶段未完成，已中止后续流程": "An earlier review stage did not finish; the rest was stopped",
+  "成员执行失败或未返回有效内容": "Member failed or returned no valid content",
+  "存在 UUID 归属冲突，请先处理冲突后再同步": "A UUID ownership conflict exists. Resolve it before syncing.",
+  "未找到可同步的回复消息": "No reply message found to sync",
+  "该消息仍在生成中，请稍候": "This message is still being generated. Please wait.",
+  "API/CLI 成员不支持从页面同步，请使用重试": "API/CLI members cannot sync from the page. Use retry instead.",
+  "读取该账号页面内容超时，请前往原生页面确认后重试": "Timed out reading this account page. Check the native page and retry.",
+  "暂未从该账号原生页面读取到有效回复，请前往页面确认后再同步": "No valid reply read from this account's native page yet. Check the page, then sync again.",
+  "账号不存在或已被移除": "Account does not exist or was removed",
+  "该账号当前处于未登录状态，请先前往登录": "This account is signed out. Please sign in first.",
+  "账号已被移除": "Account was removed",
+  "该账号未登录或会话已失效，请前往原生页面重新登录": "This account is signed out or its session expired. Sign in again on the native page.",
+  "成员页面加载超时，请切换至该账号页确认状态": "Member page load timed out. Switch to this account page to check its state.",
+  "下载未完成或已取消": "Download did not finish or was cancelled",
+  "新窗口": "New window",
+  "该账号的旧 WebView2 会话尚未退出，请稍后重新打开账号": "This account's old WebView2 session has not exited yet. Reopen the account shortly.",
+  "端口号须在 1024 ~ 65535 之间": "Port must be between 1024 and 65535",
+  "请填写 MCP 名称": "Enter an MCP name",
+  "Stdio MCP 需要填写启动命令": "Stdio MCP needs a start command",
+  "MCP HTTP URL 格式无效": "Invalid MCP HTTP URL format",
+  "MCP HTTP URL 仅支持 http/https": "MCP HTTP URL supports http/https only",
+  "最多添加 30 个 MCP 扩展": "At most 30 MCP extensions can be added",
+  "IPv6 目标格式无效": "Invalid IPv6 target format",
+  "目标端口无效": "Invalid target port",
+  "代理缺少主机": "Proxy is missing a host",
+  "代理缺少端口": "Proxy is missing a port",
+  "连接代理服务器超时": "Timed out connecting to the proxy server",
+  "HTTPS 代理握手超时": "HTTPS proxy handshake timed out",
+  "SOCKS5 协议版本不匹配": "SOCKS5 protocol version mismatch",
+  "SOCKS5 代理需要认证，请提供用户名和密码": "SOCKS5 proxy needs authentication. Provide a username and password.",
+  "SOCKS5 用户名或密码过长": "SOCKS5 username or password is too long",
+  "SOCKS5 用户名或密码错误": "Wrong SOCKS5 username or password",
+  "SOCKS5 服务端拒绝了所有认证方式": "SOCKS5 server rejected all authentication methods",
+  "目标域名长度无效": "Invalid target domain length",
+  "SOCKS5 返回未知地址类型": "SOCKS5 returned an unknown address type",
+  "不支持的明文代理请求目标": "Unsupported plain proxy request target",
+  "明文请求缺少目标主机": "Plain request is missing a target host",
+  "读取代理请求超时": "Timed out reading the proxy request",
+  "HTTP 请求头非 UTF-8": "HTTP request header is not UTF-8",
+  "缺少 HTTP 请求行": "Missing HTTP request line",
+  "缺少 HTTP 方法": "Missing HTTP method",
+  "缺少请求目标": "Missing request target",
+  "无效的媒体代理请求": "Invalid media proxy request",
+  "不支持的媒体代理请求": "Unsupported media proxy request",
+  "媒体地址缺少主机": "Media address is missing a host",
+  "媒体代理无法解析公网地址": "Media proxy could not resolve the public address",
+  "媒体代理无法连接到公网地址": "Media proxy could not connect to the public address",
+  "读取媒体响应超时": "Timed out reading the media response",
+  "代理池内所有节点均不可用，已拦截直连": "All proxy pool nodes are unavailable; direct connection blocked",
+  "代理池节点连接全部失败，已阻止直连": "All proxy pool node connections failed; direct connection blocked",
+  "下载响应重定向到了非 HTTPS 地址": "Download response redirected to a non-HTTPS address",
+  "正在下载更新包...": "Downloading update package…",
+  "正在校验更新包完整性...": "Verifying update package integrity…",
+  "更新包路径异常": "Update package path is invalid",
+  "解压更新压缩包失败": "Failed to extract the update archive",
+  "更新包中未找到 .app 应用目录": "No .app bundle found in the update package",
+  "当前处于开发运行模式，已解压新版本到目录，请手动替换": "Development mode: the new version was extracted to a folder. Replace it manually.",
+  "无法定位当前应用所在目录": "Could not locate the current app folder",
+  "当前应用目录无写入权限，已打开新版本所在目录，请手动拖入替换": "No write permission in the app folder. The new version folder was opened; drag it in manually.",
+  "更新已就绪，正在重启应用...": "Update ready. Restarting the app…",
+  "不支持的 Windows 安装包格式": "Unsupported Windows installer format",
+  "正在启动安装程序...": "Starting the installer…",
+  "无效的交流群配置地址": "Invalid community config address",
+  "仅支持 HTTPS 远程配置": "Only HTTPS remote config is supported",
+  "任务已取消": "Task cancelled",
+  "目标群聊已被删除": "Target group chat was deleted",
+  "未找到已派发的群聊消息": "Dispatched group message not found",
+  "群聊成员暂未返回有效回复": "Group members have not returned a valid reply yet",
+  "无效的外部成员 ID": "Invalid external member ID",
 };
 
 const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[]) => string]> = [
@@ -1140,6 +1272,68 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
   [/^指挥派单\s*·\s*R(\d+)$/, (_, r) => `Commander Dispatch · R${r}`],
   [/^已将\s*(\d+)\s*个账号切换为原生轻量模式$/, (_, n) => `Switched ${n} accounts to native lightweight mode`],
   [/^已将\s*(\d+)\s*个账号切回网页端模式$/, (_, n) => `Switched ${n} accounts back to web view mode`],
+
+  [/^指挥汇总\s*·\s*R(\d+)$/, (_, r) => `Commander Summary · R${r}`],
+  [/^A2A 接力 #(\d+)$/, (_, n) => `A2A Relay #${n}`],
+  [/^A2A 接力第 (\d+) 跳$/, (_, n) => `A2A Relay hop ${n}`],
+  [/^等待确认：(.+)$/, (_, summary) => `Waiting for confirmation: ${tBackend(summary)}`],
+  [/^继续再跑 (\d+) 步$/, (_, n) => `Run ${n} more steps`],
+  [/^已达 (\d+) 步上限，等待继续确认$/, (_, n) => `Step limit of ${n} reached; waiting for confirmation to continue`],
+  [/^已执行 (\d+) 步，任务尚未完成，是否继续？$/, (_, n) => `${n} steps done and the task is not finished. Continue?`],
+  [/^群聊 · (.+)$/, (_, name) => `Group chat · ${name}`],
+  [/^AI 单聊 · (.+)$/, (_, name) => `AI direct chat · ${name}`],
+  [/^登录认证 · (.+)$/, (_, host) => `Sign-in · ${host}`],
+  [/^非法 UUID: (.+)$/, (_, e) => `Invalid UUID: ${e}`],
+  [/^服务入口地址错误: (.+)$/, (_, e) => `Invalid service entry address: ${e}`],
+  [/^导航到服务入口失败: (.+)$/, (_, e) => `Failed to navigate to the service entry: ${e}`],
+  [/^创建资料目录失败: (.+)$/, (_, e) => `Failed to create the profile folder: ${e}`],
+  [/^提交账号记录写盘失败，已回退管理页: (.+)$/, (_, e) => `Failed to save the account record; returned to manager: ${e}`],
+  [/^创建独立账号视图失败: (.+)$/, (_, e) => `Failed to create the isolated account view: ${e}`],
+  [/^序列化抓包日志失败: (.+)$/, (_, e) => `Failed to serialize the capture log: ${e}`],
+  [/^写入抓包日志失败: (.+)$/, (_, e) => `Failed to write the capture log: ${e}`],
+  [/^快捷键格式无效或已被其他应用占用: (.+)$/, (_, e) => `Invalid shortcut format or already used by another app: ${e}`],
+  [/^应用全局快捷键中断: (.+)$/, (_, e) => `Applying the global shortcut was interrupted: ${e}`],
+  [/^目标站点鉴权失效（HTTP (\d+)），请前往该账号页面重新登录$/, (_, code) => `Site authentication expired (HTTP ${code}). Sign in again on this account page.`],
+  [/^目标接口报错（HTTP (\d+)(?:：(.+))?）$/, (_, code, detail) => `Target API error (HTTP ${code})${detail ? `: ${tBackend(detail)}` : ""}`],
+  [/^服务端已接收（HTTP (\d+)），等待异步回复…$/, (_, code) => `Server received it (HTTP ${code}); waiting for the async reply…`],
+  [/^服务端已接收消息（HTTP (\d+)，已等待 (\d+) 秒），但未返回回复（可能服务端静默跳过或长连接中断），可前往查看或手动重试$/, (_, code, sec) => `Server received the message (HTTP ${code}, waited ${sec}s) but returned no reply. Check the page or retry manually.`],
+  [/^发送后未检测到新回复（已等待 (\d+) 秒），可前往查看或手动重试$/, (_, sec) => `No new reply detected after sending (waited ${sec}s). Check the page or retry manually.`],
+  [/^剩余额度 (.+)$/, (_, rest) => `Remaining quota ${rest}`],
+  [/^当前 (.+) \/ (.+)$/, (_, cur, max) => `Current ${cur} / ${max}`],
+  [/^周期: (.+)$/, (_, period) => `Period: ${period}`],
+  [/^将在 (.+) 重置$/, (_, date) => `Resets on ${date}`],
+  [/^连接代理服务器失败: (.+)$/, (_, e) => `Failed to connect to the proxy server: ${e}`],
+  [/^SOCKS5 握手发送失败: (.+)$/, (_, e) => `Failed to send the SOCKS5 handshake: ${e}`],
+  [/^SOCKS5 握手响应读取失败: (.+)$/, (_, e) => `Failed to read the SOCKS5 handshake response: ${e}`],
+  [/^SOCKS5 认证发送失败: (.+)$/, (_, e) => `Failed to send SOCKS5 authentication: ${e}`],
+  [/^SOCKS5 认证响应读取失败: (.+)$/, (_, e) => `Failed to read the SOCKS5 authentication response: ${e}`],
+  [/^不支持的 SOCKS5 认证方式: (.+)$/, (_, other) => `Unsupported SOCKS5 authentication method: ${other}`],
+  [/^SOCKS5 CONNECT 发送失败: (.+)$/, (_, e) => `Failed to send SOCKS5 CONNECT: ${e}`],
+  [/^SOCKS5 CONNECT 响应读取失败: (.+)$/, (_, e) => `Failed to read the SOCKS5 CONNECT response: ${e}`],
+  [/^SOCKS5 CONNECT 失败，状态码: (.+)$/, (_, code) => `SOCKS5 CONNECT failed, status code: ${code}`],
+  [/^发送上游 CONNECT 失败: (.+)$/, (_, e) => `Failed to send upstream CONNECT: ${e}`],
+  [/^上游 HTTP 代理拒绝 CONNECT: (.+)$/, (_, line) => `Upstream HTTP proxy rejected CONNECT: ${line}`],
+  [/^响应本地 CONNECT 失败: (.+)$/, (_, e) => `Failed to answer local CONNECT: ${e}`],
+  [/^获取缓存目录失败: (.+)$/, (_, e) => `Failed to get the cache folder: ${e}`],
+  [/^创建更新目录失败: (.+)$/, (_, e) => `Failed to create the update folder: ${e}`],
+  [/^创建临时更新文件失败: (.+)$/, (_, e) => `Failed to create the temporary update file: ${e}`],
+  [/^读取下载数据失败: (.+)$/, (_, e) => `Failed to read download data: ${e}`],
+  [/^写入临时更新文件失败: (.+)$/, (_, e) => `Failed to write the temporary update file: ${e}`],
+  [/^刷新缓存失败: (.+)$/, (_, e) => `Failed to flush the cache: ${e}`],
+  [/^保存更新包失败: (.+)$/, (_, e) => `Failed to save the update package: ${e}`],
+  [/^打开 DMG 安装包失败: (.+)$/, (_, e) => `Failed to open the DMG installer: ${e}`],
+  [/^创建解压目录失败: (.+)$/, (_, e) => `Failed to create the extraction folder: ${e}`],
+  [/^调用 tar 解压失败: (.+)$/, (_, e) => `Failed to run tar extraction: ${e}`],
+  [/^扫描解压目录失败: (.+)$/, (_, e) => `Failed to scan the extraction folder: ${e}`],
+  [/^解压任务中断: (.+)$/, (_, e) => `Extraction task interrupted: ${e}`],
+  [/^打开新版本目录失败: (.+)$/, (_, e) => `Failed to open the new version folder: ${e}`],
+  [/^启动覆盖更新进程失败: (.+)$/, (_, e) => `Failed to start the overwrite update process: ${e}`],
+  [/^启动安装程序失败: (.+)$/, (_, e) => `Failed to start the installer: ${e}`],
+  [/^打开更新文件失败: (.+)$/, (_, e) => `Failed to open the update file: ${e}`],
+  [/^拉取交流群配置返回 (.+)$/, (_, code) => `Fetching community config returned ${code}`],
+  [/^解析交流群配置失败: (.+)$/, (_, e) => `Failed to parse community config: ${e}`],
+  [/^自建同步连接成功，云端已有快照（版本 #(\d+)）$/, (_, rev) => `Self-hosted sync connected; cloud snapshot exists (version #${rev})`],
+  [/^检查更新失败（GitHub API HTTP (\d+)）$/, (_, code) => `Update check failed (GitHub API HTTP ${code})`],
 ];
 
 // Subset Milestone 1 (Muse saja): label kuota, status sesi Muse,
@@ -1907,6 +2101,120 @@ const BACKEND_EXACT_ID: Readonly<Record<string, string>> = {
   "消息已发出，等待服务端响应…": "Pesan terkirim; menunggu respons server…",
   "消息已填入但未能自动触发发送，请前往该账号页面检查输入框": "Pesan terisi tetapi pengiriman otomatis gagal; buka halaman akun itu dan periksa kotak masukan",
   "未检测到发送请求发出，请检查该账号登录或网络状态后重试": "Permintaan kirim tidak terdeteksi; periksa status masuk atau jaringan akun itu lalu coba lagi",
+  // Audit 2026-12-24: permukaan tampil yang lolos audit lama
+  "无法打开文件选择器": "Pemilih berkas tidak bisa dibuka",
+  "仅账号管理页可以查看通知状态": "Hanya Pengelola Akun yang bisa melihat status notifikasi",
+  "仅账号管理页可以检查通知": "Hanya Pengelola Akun yang bisa memeriksa notifikasi",
+  "仅账号管理页可以请求通知权限": "Hanya Pengelola Akun yang bisa meminta izin notifikasi",
+  "仅账号管理页可以修改通知设置": "Hanya Pengelola Akun yang bisa mengubah pengaturan notifikasi",
+  "仅账号管理页可以打开电池设置": "Hanya Pengelola Akun yang bisa membuka pengaturan baterai",
+  "继续": "Lanjutkan",
+  "已执行桌面操作，等待继续…": "Aksi desktop selesai, menunggu lanjut…",
+  "页面需要授权或输入确认信息以继续": "Halaman memerlukan persetujuan atau info konfirmasi untuk melanjutkan",
+  "Cue 需要授权确认": "Cue memerlukan konfirmasi izin",
+  "电脑控制授权": "Izin kontrol komputer",
+  "允许本次": "Izinkan kali ini",
+  "本轮允许同类": "Izinkan yang serupa putaran ini",
+  "步数上限确认": "Konfirmasi batas langkah",
+  "本次不限步数": "Tanpa batas langkah kali ini",
+  "停止任务": "Hentikan tugas",
+  "未找到对应的笔记操作记录": "Catatan aksi catatan tidak ditemukan",
+  "账号资料标识无效": "ID profil akun tidak valid",
+  "当前平台不支持复制 Cookie": "Menyalin Cookie tidak didukung di platform ini",
+  "未找到可用的账号": "Akun yang tersedia tidak ditemukan",
+  "Cookie 读取队列不可用": "Antrean baca Cookie tidak tersedia",
+  "主窗口不存在": "Jendela utama tidak ada",
+  "该账号的会话资料正忙，请稍后重试": "Profil sesi akun ini sedang sibuk. Coba lagi sebentar lagi.",
+  "无法打开该账号的会话资料，请重试": "Profil sesi akun ini tidak bisa dibuka. Silakan coba lagi.",
+  "无法创建 Cookie 导入视图，请重试": "Tampilan impor Cookie tidak bisa dibuat. Silakan coba lagi.",
+  "当前平台不支持导入 Cookie": "Mengimpor Cookie tidak didukung di platform ini",
+  "当前设备系统 WebView 不支持独立会话隔离": "WebView sistem perangkat ini tidak mendukung isolasi sesi terpisah",
+  "当前平台暂不支持协议 Cookie 读取": "Pembacaan Cookie protokol belum didukung di platform ini",
+  "未找到对应的下载文件记录": "Catatan unduhan tidak ditemukan",
+  "账号不存在，已阻止加载": "Akun tidak ada; pemuatan diblokir",
+  "页面加载失败，请检查该账号的代理地址和连接": "Halaman gagal dimuat. Periksa alamat proxy dan koneksi akun ini.",
+  "页面加载超时，请检查该账号的代理地址和连接": "Halaman kehabisan waktu muat. Periksa alamat proxy dan koneksi akun ini.",
+  "账号资料正在清理": "Profil akun sedang dibersihkan",
+  "后台常驻窗口数已达上限，请减少当前群聊或活跃会话后重试": "Batas jendela latar tercapai. Kurangi chat grup atau sesi aktif lalu coba lagi.",
+  "移动端暂不支持本地 CLI 成员": "Anggota CLI lokal belum didukung di seluler",
+  "无法向该账号页面注入消息脚本": "Skrip pesan tidak bisa disuntikkan ke halaman akun ini",
+  "向该账号发送消息失败": "Gagal mengirim pesan ke akun ini",
+  "页面视图已关闭或刷新，连接中断": "Tampilan halaman ditutup atau dimuat ulang; koneksi terputus",
+  "发送后页面仍在发送中未发出，请切换至该账号页面检查网络后重试": "Halaman masih mengirim. Beralih ke halaman akun ini, periksa jaringan, lalu coba lagi.",
+  "已取消交互输入": "Masukan interaktif dibatalkan",
+  "等待交互确认超时，请重试或前往网页端处理": "Kehabisan waktu menunggu konfirmasi. Coba lagi atau tangani di halaman web.",
+  "检测到授权确认弹窗，请前往该账号页面点击允许": "Popup konfirmasi izin terdeteksi. Buka halaman akun ini lalu ketuk Izinkan.",
+  "生成回复失败": "Gagal membuat balasan",
+  "等待回复超时，请切换至该账号页面查看详情": "Kehabisan waktu menunggu balasan. Beralih ke halaman akun ini untuk detailnya.",
+  "前序评审阶段未完成，已中止后续流程": "Tahap peninjauan sebelumnya belum selesai; sisanya dihentikan",
+  "成员执行失败或未返回有效内容": "Anggota gagal atau tidak mengembalikan isi yang valid",
+  "存在 UUID 归属冲突，请先处理冲突后再同步": "Ada konflik kepemilikan UUID. Selesaikan dulu sebelum sinkronisasi.",
+  "未找到可同步的回复消息": "Pesan balasan untuk disinkronkan tidak ditemukan",
+  "该消息仍在生成中，请稍候": "Pesan ini masih dibuat. Mohon tunggu.",
+  "API/CLI 成员不支持从页面同步，请使用重试": "Anggota API/CLI tidak bisa sinkron dari halaman. Gunakan coba lagi.",
+  "读取该账号页面内容超时，请前往原生页面确认后重试": "Kehabisan waktu membaca halaman akun ini. Periksa halaman aslinya lalu coba lagi.",
+  "暂未从该账号原生页面读取到有效回复，请前往页面确认后再同步": "Belum ada balasan valid terbaca dari halaman asli akun ini. Periksa halamannya, lalu sinkronkan lagi.",
+  "账号不存在或已被移除": "Akun tidak ada atau sudah dihapus",
+  "该账号当前处于未登录状态，请先前往登录": "Akun ini sedang keluar. Masuk dulu.",
+  "账号已被移除": "Akun sudah dihapus",
+  "该账号未登录或会话已失效，请前往原生页面重新登录": "Akun ini keluar atau sesinya kedaluwarsa. Masuk lagi di halaman aslinya.",
+  "成员页面加载超时，请切换至该账号页确认状态": "Halaman anggota kehabisan waktu muat. Beralih ke halaman akun ini untuk memeriksa keadaannya.",
+  "下载未完成或已取消": "Unduhan belum selesai atau dibatalkan",
+  "新窗口": "Jendela baru",
+  "该账号的旧 WebView2 会话尚未退出，请稍后重新打开账号": "Sesi WebView2 lama akun ini belum keluar. Buka lagi akunnya sebentar lagi.",
+  "端口号须在 1024 ~ 65535 之间": "Port harus antara 1024 dan 65535",
+  "请填写 MCP 名称": "Isi nama MCP",
+  "Stdio MCP 需要填写启动命令": "MCP Stdio memerlukan perintah mulai",
+  "MCP HTTP URL 格式无效": "Format URL HTTP MCP tidak valid",
+  "MCP HTTP URL 仅支持 http/https": "URL HTTP MCP hanya mendukung http/https",
+  "最多添加 30 个 MCP 扩展": "Maksimal 30 ekstensi MCP yang bisa ditambah",
+  "IPv6 目标格式无效": "Format tujuan IPv6 tidak valid",
+  "目标端口无效": "Port tujuan tidak valid",
+  "代理缺少主机": "Proxy tidak memiliki host",
+  "代理缺少端口": "Proxy tidak memiliki port",
+  "连接代理服务器超时": "Kehabisan waktu menghubungi server proxy",
+  "HTTPS 代理握手超时": "Jabat tangan proxy HTTPS kehabisan waktu",
+  "SOCKS5 协议版本不匹配": "Versi protokol SOCKS5 tidak cocok",
+  "SOCKS5 代理需要认证，请提供用户名和密码": "Proxy SOCKS5 memerlukan autentikasi. Berikan nama pengguna dan kata sandi.",
+  "SOCKS5 用户名或密码过长": "Nama pengguna atau kata sandi SOCKS5 terlalu panjang",
+  "SOCKS5 用户名或密码错误": "Nama pengguna atau kata sandi SOCKS5 salah",
+  "SOCKS5 服务端拒绝了所有认证方式": "Server SOCKS5 menolak semua cara autentikasi",
+  "目标域名长度无效": "Panjang domain tujuan tidak valid",
+  "SOCKS5 返回未知地址类型": "SOCKS5 mengembalikan jenis alamat tak dikenal",
+  "不支持的明文代理请求目标": "Tujuan permintaan proxy polos tidak didukung",
+  "明文请求缺少目标主机": "Permintaan polos tidak memiliki host tujuan",
+  "读取代理请求超时": "Kehabisan waktu membaca permintaan proxy",
+  "HTTP 请求头非 UTF-8": "Header permintaan HTTP bukan UTF-8",
+  "缺少 HTTP 请求行": "Baris permintaan HTTP hilang",
+  "缺少 HTTP 方法": "Metode HTTP hilang",
+  "缺少请求目标": "Tujuan permintaan hilang",
+  "无效的媒体代理请求": "Permintaan proxy media tidak valid",
+  "不支持的媒体代理请求": "Permintaan proxy media tidak didukung",
+  "媒体地址缺少主机": "Alamat media tidak memiliki host",
+  "媒体代理无法解析公网地址": "Proxy media tidak bisa mengurai alamat publik",
+  "媒体代理无法连接到公网地址": "Proxy media tidak bisa terhubung ke alamat publik",
+  "读取媒体响应超时": "Kehabisan waktu membaca respons media",
+  "代理池内所有节点均不可用，已拦截直连": "Semua node pool proxy tidak tersedia; koneksi langsung diblokir",
+  "代理池节点连接全部失败，已阻止直连": "Semua koneksi node pool proxy gagal; koneksi langsung diblokir",
+  "下载响应重定向到了非 HTTPS 地址": "Respons unduhan dialihkan ke alamat non-HTTPS",
+  "正在下载更新包...": "Mengunduh paket pembaruan…",
+  "正在校验更新包完整性...": "Memverifikasi keutuhan paket pembaruan…",
+  "更新包路径异常": "Jalur paket pembaruan tidak valid",
+  "解压更新压缩包失败": "Gagal mengekstrak arsip pembaruan",
+  "更新包中未找到 .app 应用目录": "Bundle .app tidak ditemukan di paket pembaruan",
+  "当前处于开发运行模式，已解压新版本到目录，请手动替换": "Mode pengembangan: versi baru diekstrak ke folder. Ganti secara manual.",
+  "无法定位当前应用所在目录": "Folder aplikasi saat ini tidak bisa ditemukan",
+  "当前应用目录无写入权限，已打开新版本所在目录，请手动拖入替换": "Tidak ada izin tulis di folder aplikasi. Folder versi baru dibuka; seret masuk secara manual.",
+  "更新已就绪，正在重启应用...": "Pembaruan siap. Memulai ulang aplikasi…",
+  "不支持的 Windows 安装包格式": "Format pemasang Windows tidak didukung",
+  "正在启动安装程序...": "Memulai pemasang…",
+  "无效的交流群配置地址": "Alamat konfigurasi komunitas tidak valid",
+  "仅支持 HTTPS 远程配置": "Hanya konfigurasi jarak jauh HTTPS yang didukung",
+  "任务已取消": "Tugas dibatalkan",
+  "目标群聊已被删除": "Chat grup tujuan sudah dihapus",
+  "未找到已派发的群聊消息": "Pesan grup yang ditugaskan tidak ditemukan",
+  "群聊成员暂未返回有效回复": "Anggota grup belum mengembalikan balasan yang valid",
+  "无效的外部成员 ID": "ID anggota eksternal tidak valid",
 };
 
 const ID_MONTHS = [
@@ -2229,12 +2537,74 @@ const BACKEND_PATTERN_RULES_ID: ReadonlyArray<readonly [RegExp, (...args: string
   [/^GitHub Token 验证通过（(.+?)），首次上传将自动创建私有 Gist$/, (_, login) => `Token GitHub terverifikasi (${login}); unggahan pertama akan membuat Gist privat`],
   [/^读取缓存媒体失败[:：]\s*(.*)$/, (_, err) => `Gagal membaca media cache: ${tBackend(err)}`],
   [/^指挥派单\s*·\s*R(\d+)$/, (_, r) => `Penugasan Komandan · R${r}`],
+
+  [/^指挥汇总\s*·\s*R(\d+)$/, (_, r) => `Ringkasan Komandan · R${r}`],
+  [/^A2A 接力 #(\d+)$/, (_, n) => `Estafet A2A #${n}`],
+  [/^A2A 接力第 (\d+) 跳$/, (_, n) => `Estafet A2A lompatan ${n}`],
+  [/^等待确认：(.+)$/, (_, summary) => `Menunggu konfirmasi: ${tBackend(summary)}`],
+  [/^继续再跑 (\d+) 步$/, (_, n) => `Jalankan ${n} langkah lagi`],
+  [/^已达 (\d+) 步上限，等待继续确认$/, (_, n) => `Batas ${n} langkah tercapai; menunggu konfirmasi untuk lanjut`],
+  [/^已执行 (\d+) 步，任务尚未完成，是否继续？$/, (_, n) => `${n} langkah selesai dan tugas belum tuntas. Lanjutkan?`],
+  [/^群聊 · (.+)$/, (_, name) => `Chat grup · ${name}`],
+  [/^AI 单聊 · (.+)$/, (_, name) => `Chat langsung AI · ${name}`],
+  [/^登录认证 · (.+)$/, (_, host) => `Masuk · ${host}`],
+  [/^非法 UUID: (.+)$/, (_, e) => `UUID tidak valid: ${e}`],
+  [/^服务入口地址错误: (.+)$/, (_, e) => `Alamat masuk layanan tidak valid: ${e}`],
+  [/^导航到服务入口失败: (.+)$/, (_, e) => `Gagal menavigasi ke pintu layanan: ${e}`],
+  [/^创建资料目录失败: (.+)$/, (_, e) => `Gagal membuat folder profil: ${e}`],
+  [/^提交账号记录写盘失败，已回退管理页: (.+)$/, (_, e) => `Gagal menyimpan catatan akun; kembali ke pengelola: ${e}`],
+  [/^创建独立账号视图失败: (.+)$/, (_, e) => `Gagal membuat tampilan akun terisolasi: ${e}`],
+  [/^序列化抓包日志失败: (.+)$/, (_, e) => `Gagal menyerialkan log rekaman: ${e}`],
+  [/^写入抓包日志失败: (.+)$/, (_, e) => `Gagal menulis log rekaman: ${e}`],
+  [/^快捷键格式无效或已被其他应用占用: (.+)$/, (_, e) => `Format pintasan tidak valid atau sudah dipakai aplikasi lain: ${e}`],
+  [/^应用全局快捷键中断: (.+)$/, (_, e) => `Penerapan pintasan global terputus: ${e}`],
+  [/^目标站点鉴权失效（HTTP (\d+)），请前往该账号页面重新登录$/, (_, code) => `Autentikasi situs kedaluwarsa (HTTP ${code}). Masuk lagi di halaman akun ini.`],
+  [/^目标接口报错（HTTP (\d+)(?:：(.+))?）$/, (_, code, detail) => `Kesalahan API tujuan (HTTP ${code})${detail ? `: ${tBackend(detail)}` : ""}`],
+  [/^服务端已接收（HTTP (\d+)），等待异步回复…$/, (_, code) => `Server sudah menerima (HTTP ${code}); menunggu balasan asinkron…`],
+  [/^服务端已接收消息（HTTP (\d+)，已等待 (\d+) 秒），但未返回回复（可能服务端静默跳过或长连接中断），可前往查看或手动重试$/, (_, code, sec) => `Server sudah menerima pesan (HTTP ${code}, menunggu ${sec} dtk) tetapi tidak mengembalikan balasan. Periksa halamannya atau coba lagi manual.`],
+  [/^发送后未检测到新回复（已等待 (\d+) 秒），可前往查看或手动重试$/, (_, sec) => `Tidak ada balasan baru terdeteksi sesudah mengirim (menunggu ${sec} dtk). Periksa halamannya atau coba lagi manual.`],
+  [/^剩余额度 (.+)$/, (_, rest) => `Sisa kuota ${rest}`],
+  [/^当前 (.+) \/ (.+)$/, (_, cur, max) => `Saat ini ${cur} / ${max}`],
+  [/^周期: (.+)$/, (_, period) => `Periode: ${period}`],
+  [/^将在 (.+) 重置$/, (_, date) => `Reset pada ${date}`],
+  [/^连接代理服务器失败: (.+)$/, (_, e) => `Gagal terhubung ke server proxy: ${e}`],
+  [/^SOCKS5 握手发送失败: (.+)$/, (_, e) => `Gagal mengirim jabat tangan SOCKS5: ${e}`],
+  [/^SOCKS5 握手响应读取失败: (.+)$/, (_, e) => `Gagal membaca respons jabat tangan SOCKS5: ${e}`],
+  [/^SOCKS5 认证发送失败: (.+)$/, (_, e) => `Gagal mengirim autentikasi SOCKS5: ${e}`],
+  [/^SOCKS5 认证响应读取失败: (.+)$/, (_, e) => `Gagal membaca respons autentikasi SOCKS5: ${e}`],
+  [/^不支持的 SOCKS5 认证方式: (.+)$/, (_, other) => `Cara autentikasi SOCKS5 tidak didukung: ${other}`],
+  [/^SOCKS5 CONNECT 发送失败: (.+)$/, (_, e) => `Gagal mengirim CONNECT SOCKS5: ${e}`],
+  [/^SOCKS5 CONNECT 响应读取失败: (.+)$/, (_, e) => `Gagal membaca respons CONNECT SOCKS5: ${e}`],
+  [/^SOCKS5 CONNECT 失败，状态码: (.+)$/, (_, code) => `CONNECT SOCKS5 gagal, kode status: ${code}`],
+  [/^发送上游 CONNECT 失败: (.+)$/, (_, e) => `Gagal mengirim CONNECT hulu: ${e}`],
+  [/^上游 HTTP 代理拒绝 CONNECT: (.+)$/, (_, line) => `Proxy HTTP hulu menolak CONNECT: ${line}`],
+  [/^响应本地 CONNECT 失败: (.+)$/, (_, e) => `Gagal menjawab CONNECT lokal: ${e}`],
+  [/^获取缓存目录失败: (.+)$/, (_, e) => `Gagal mengambil folder cache: ${e}`],
+  [/^创建更新目录失败: (.+)$/, (_, e) => `Gagal membuat folder pembaruan: ${e}`],
+  [/^创建临时更新文件失败: (.+)$/, (_, e) => `Gagal membuat berkas pembaruan sementara: ${e}`],
+  [/^读取下载数据失败: (.+)$/, (_, e) => `Gagal membaca data unduhan: ${e}`],
+  [/^写入临时更新文件失败: (.+)$/, (_, e) => `Gagal menulis berkas pembaruan sementara: ${e}`],
+  [/^刷新缓存失败: (.+)$/, (_, e) => `Gagal menyiram cache: ${e}`],
+  [/^保存更新包失败: (.+)$/, (_, e) => `Gagal menyimpan paket pembaruan: ${e}`],
+  [/^打开 DMG 安装包失败: (.+)$/, (_, e) => `Gagal membuka pemasang DMG: ${e}`],
+  [/^创建解压目录失败: (.+)$/, (_, e) => `Gagal membuat folder ekstraksi: ${e}`],
+  [/^调用 tar 解压失败: (.+)$/, (_, e) => `Gagal menjalankan ekstraksi tar: ${e}`],
+  [/^扫描解压目录失败: (.+)$/, (_, e) => `Gagal memindai folder ekstraksi: ${e}`],
+  [/^解压任务中断: (.+)$/, (_, e) => `Tugas ekstraksi terputus: ${e}`],
+  [/^打开新版本目录失败: (.+)$/, (_, e) => `Gagal membuka folder versi baru: ${e}`],
+  [/^启动覆盖更新进程失败: (.+)$/, (_, e) => `Gagal memulai proses pembaruan timpa: ${e}`],
+  [/^启动安装程序失败: (.+)$/, (_, e) => `Gagal memulai pemasang: ${e}`],
+  [/^打开更新文件失败: (.+)$/, (_, e) => `Gagal membuka berkas pembaruan: ${e}`],
+  [/^拉取交流群配置返回 (.+)$/, (_, code) => `Mengambil konfigurasi komunitas mengembalikan ${code}`],
+  [/^解析交流群配置失败: (.+)$/, (_, e) => `Gagal mengurai konfigurasi komunitas: ${e}`],
+  [/^自建同步连接成功，云端已有快照（版本 #(\d+)）$/, (_, rev) => `Sinkronisasi mandiri terhubung; snapshot cloud sudah ada (versi #${rev})`],
+  [/^检查更新失败（GitHub API HTTP (\d+)）$/, (_, code) => `Pemeriksaan pembaruan gagal (GitHub API HTTP ${code})`],
 ];
 
-export function tBackend(source: string): string {
-  if (language === "zh-CN" || !source || !CJK_RE.test(source)) {
-    return source;
-  }
+// Terjemahan backend yang dikenal persis (tabel locale, exact map,
+// pola regex). Mengembalikan undefined bila tidak ada yang cocok;
+// pemanggil yang menentukan jaring pengamannya.
+function translateBackendKnown(source: string): string | undefined {
   const trimmed = source.trim();
   if (language === "id") {
     if (Object.hasOwn(indonesianTable, trimmed)) {
@@ -2263,7 +2633,81 @@ export function tBackend(source: string): string {
       return formatter(...match);
     }
   }
-  return source;
+  return undefined;
+}
+
+// Fragmen exact yang dikenal, terpanjang dulu, untuk pesan gabungan
+// yang tidak cocok utuh (mis. "等待确认：Muse 请求授权确认"). Dibangun
+// malas sekali saja; hanya dipakai pada jalur tak dikenal.
+let fragmentTable: Array<readonly [string, string]> | null = null;
+let fragmentLanguage: AppLanguage | null = null;
+function knownFragments(): Array<readonly [string, string]> {
+  if (fragmentTable && fragmentLanguage === language) return fragmentTable;
+  const merged = new Map<string, string>();
+  const addAll = (table: Readonly<Record<string, string>>) => {
+    for (const [key, value] of Object.entries(table)) {
+      if (key.length >= 2 && CJK_RE.test(key) && !CJK_RE.test(value)) {
+        merged.set(key, value);
+      }
+    }
+  };
+  // Inggris dulu, Indonesia menimpa bila bahasa aktif Indonesia.
+  addAll(englishTable);
+  addAll(BACKEND_EXACT_EN);
+  if (language === "id") {
+    addAll(indonesianTable);
+    addAll(BACKEND_EXACT_ID);
+  }
+  fragmentTable = [...merged.entries()].sort((a, b) => b[0].length - a[0].length);
+  fragmentLanguage = language;
+  return fragmentTable;
+}
+
+// Jaring pengaman terakhir untuk pesan aplikasi dari backend/server:
+// fragmen yang dikenal diterjemahkan, sisa CJK dibuang, dan detail
+// non-CJK (kode HTTP, nama, angka) dipertahankan. Bila tidak ada
+// detail yang tersisa, teks Inggris generik yang tampil — Mandarin
+// tidak pernah lolos dari fungsi ini.
+function fallbackEnglish(source: string): string {
+  let text = source;
+  for (const [key, value] of knownFragments()) {
+    if (text.includes(key)) {
+      text = text.split(key).join(` ${value} `);
+      if (!CJK_RE.test(text)) break;
+    }
+  }
+  if (CJK_RE.test(text)) {
+    text = text
+      .replace(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/g, " ")
+      .replace(/[\u3000-\u303f\uff00-\uff65]/g, " ");
+  }
+  text = text
+    .replace(/\s+/g, " ")
+    .replace(/^[^A-Za-z0-9]+/, "")
+    .replace(/[^A-Za-z0-9.!?%)\]]+$/, "")
+    .trim();
+  return /[A-Za-z0-9]/.test(text) ? text : "Text unavailable";
+}
+
+export function tBackend(source: string): string {
+  if (!source || !CJK_RE.test(source)) {
+    return source;
+  }
+  const known = translateBackendKnown(source);
+  if (known === undefined) return fallbackEnglish(source);
+  // Pola regex bisa menangkap sisa CJK dari pesan asalnya (mis.
+  // tangkapan nama/detail); hasil akhir tetap tidak boleh Mandarin.
+  return CJK_RE.test(known) ? fallbackEnglish(known) : known;
+}
+
+// Untuk teks milik pengguna (templat prompt buatannya sendiri):
+// templat bawaan yang dikenal diterjemahkan, teks pengguna yang
+// tidak dikenal tampil apa adanya — itu datanya, bukan bahasa UI.
+export function tBackendContent(source: string): string {
+  if (!source || !CJK_RE.test(source)) {
+    return source;
+  }
+  return translateBackendKnown(source) ?? source;
 }
 
 export function tError(err: unknown): string {

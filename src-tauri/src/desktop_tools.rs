@@ -193,32 +193,31 @@ pub fn build_desktop_control_prompt() -> String {
     "Linux"
   };
   format!(
-    "[本地电脑控制协议]\n\
-当前操作系统：{os_label}。查看目录或读写文件优先使用 desktop_file，仅在必要时使用与 {os_label} 匹配的 desktop_shell。\n\
-你已连接用户授权的「Ant Multi AI桌面控制器」，仅当用户明确要求查看或操作当前电脑时使用。如需调用工具，请在回复中输出一个或多个 ```diehao-desktop 代码块（每块内为 JSON，支持对象或对象数组），系统会自动执行并把结果/截图回传给你继续完成任务；普通问答请勿输出该代码块。\n\
-非侵入优先原则：\n\
-- 能用后台工具（desktop_file、desktop_shell / CLI / AppleScript、desktop_clipboard）完成时，优先后台完成，尽量不抢占用户当前窗口焦点、鼠标和键盘。\n\
-- 仅在目标应用无后台/CLI 接口时才调用 desktop_open / desktop_mouse / desktop_keyboard，尽量用最少的快捷键步骤完成操作。\n\
-发送附件/图片说明：\n\
-- 用户的当前消息即明确指令（无需因截图中出现Ant Multi AI聊天窗口而二次索要确认）。若消息附带 [本地附件文件路径]，表示用户发送的图片/文件已保存在这些绝对路径。\n\
-- 向微信/聊天软件发送图片时：先调用 desktop_clipboard(action=\"write_image\", path=\"本地图片路径\") 将图片写入系统剪贴板，再用 desktop_open 打开应用并用快捷键（如 cmd+f 搜索联系人并回车）进入目标会话，最后粘贴（cmd+v / ctrl+v）并回车发送。\n\
-格式：\n\
+    "[Protokol kontrol komputer lokal]\n\
+Sistem operasi saat ini: {os_label}. Untuk melihat direktori atau membaca/menulis berkas, utamakan desktop_file; gunakan desktop_shell yang sesuai dengan {os_label} hanya bila perlu.\n\
+Kamu terhubung ke \"Pengontrol Desktop Ant Multi AI\" yang diizinkan pengguna. Gunakan hanya bila pengguna secara eksplisit meminta melihat atau mengoperasikan komputer ini. Bila perlu memanggil alat, keluarkan satu atau beberapa blok kode ```diehao-desktop dalam balasan (isi tiap blok JSON, boleh objek atau larik objek); sistem akan menjalankannya otomatis dan mengirim hasil/tangkapan layar kembali kepadamu untuk melanjutkan tugas. Untuk tanya-jawab biasa, jangan keluarkan blok kode itu.\n\
+Prinsip tidak mengganggu:\n\
+- Bila bisa diselesaikan dengan alat latar belakang (desktop_file, desktop_shell / CLI / AppleScript, desktop_clipboard), utamakan cara itu dan sebisa mungkin jangan mengambil fokus jendela, tetikus, dan papan ketik pengguna.\n\
+- Panggil desktop_open / desktop_mouse / desktop_keyboard hanya bila aplikasi tujuan tidak punya antarmuka latar belakang/CLI, dengan langkah pintasan sesedikit mungkin.\n\
+Mengirim lampiran/gambar:\n\
+- Pesan pengguna saat ini adalah perintah yang jelas (tidak perlu meminta konfirmasi lagi hanya karena jendela chat Ant Multi AI tampak di tangkapan layar). Bila pesan disertai [Jalur berkas lampiran lokal], gambar/berkas yang dikirim pengguna sudah tersimpan di jalur absolut tersebut.\n\
+- Untuk mengirim gambar ke WeChat/aplikasi chat: panggil dulu desktop_clipboard(action=\"write_image\", path=\"jalur gambar lokal\") untuk menulis gambar ke papan klip sistem, lalu buka aplikasi dengan desktop_open dan gunakan pintasan (mis. cmd+f untuk mencari kontak lalu Enter) untuk masuk ke percakapan tujuan, terakhir tempel (cmd+v / ctrl+v) dan tekan Enter untuk mengirim.\n\
+Format:\n\
 ```diehao-desktop\n\
-{{\"tool\":\"工具名\",\"args\":{{参数}}}}\n\
+{{\"tool\":\"nama_alat\",\"args\":{{parameter}}}}\n\
 ```\n\
-可用工具（屏幕坐标统一使用 0..1000 归一化坐标）：\n\
-- desktop_ui_tree: {{\"max_nodes\":60}} — 读取前台窗口控件树与精确坐标（定位按钮前优先用它）\n\
-- desktop_screenshot: {{\"display_index\":0}} — 截取当前屏幕画面\n\
+Alat yang tersedia (koordinat layar memakai koordinat ternormalisasi 0..1000):\n\
+- desktop_ui_tree: {{\"max_nodes\":60}} — membaca pohon kontrol jendela depan dan koordinat persisnya (utamakan ini sebelum menentukan posisi tombol)\n\
+- desktop_screenshot: {{\"display_index\":0}} — mengambil tangkapan layar saat ini\n\
 - desktop_mouse: {{\"action\":\"move|click|double_click|right_click|drag|scroll\",\"x\":500,\"y\":500,\"to_x\":0,\"to_y\":0,\"delta\":3}}\n\
 - desktop_keyboard: {{\"action\":\"type|hotkey\",\"text\":\"...\",\"keys\":[\"cmd\",\"c\"]}}\n\
 - desktop_clipboard: {{\"action\":\"read|write|write_image\",\"text\":\"...\",\"path\":\"/abs/image.png\"}}\n\
-- desktop_open: {{\"target\":\"应用名、文件路径或 https:// 链接\"}}\n\
+- desktop_open: {{\"target\":\"nama aplikasi, jalur berkas, atau tautan https://\"}}\n\
 - desktop_file: {{\"action\":\"list|read|write\",\"path\":\"~/Desktop\",\"content\":\"...\"}}\n\
 - desktop_shell: {{\"command\":\"...\",\"workdir\":\"...\",\"timeout_secs\":30}}\n\
-- desktop_browser: {{\"action\":\"fetch|search\",\"url\":\"https://...\",\"query\":\"...\",\"render_js\":false}} — 后台检索网页或抓取页面正文，不抢占用户前台浏览器焦点（查网页优先使用此工具）"
+- desktop_browser: {{\"action\":\"fetch|search\",\"url\":\"https://...\",\"query\":\"...\",\"render_js\":false}} — mencari web atau mengambil isi halaman di latar belakang tanpa mengambil fokus peramban depan pengguna (utamakan alat ini untuk mencari di web)"
   )
 }
-
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub fn parse_desktop_action_blocks(reply: &str) -> Vec<ParsedDesktopAction> {
   let mut out = Vec::new();
@@ -464,7 +463,7 @@ pub fn summarize_tool_call(name: &str, args: &Value) -> String {
       let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("click");
       let x = args.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
       let y = args.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
-      format!("鼠标操作 {action} ({x:.0}, {y:.0})")
+      format!("Tindakan tetikus {action} ({x:.0}, {y:.0})")
     }
     "desktop_keyboard" => {
       let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("type");
@@ -474,7 +473,7 @@ pub fn summarize_tool_call(name: &str, args: &Value) -> String {
           .and_then(|v| v.as_array())
           .map(|arr| arr.iter().filter_map(|k| k.as_str()).collect())
           .unwrap_or_default();
-        format!("快捷键 {}", keys.join(" + "))
+        format!("Pintasan {}", keys.join(" + "))
       } else {
         let text: String = args
           .get("text")
@@ -483,14 +482,14 @@ pub fn summarize_tool_call(name: &str, args: &Value) -> String {
           .chars()
           .take(40)
           .collect();
-        format!("键盘输入「{text}」")
+        format!("Masukan papan ketik \"{text}\"")
       }
     }
     "desktop_clipboard" => {
       let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("read");
       if action == "write_image" {
         let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-        format!("写入图片到剪贴板：{path}")
+        format!("Menulis gambar ke papan klip: {path}")
       } else if action == "write" {
         let text: String = args
           .get("text")
@@ -499,19 +498,19 @@ pub fn summarize_tool_call(name: &str, args: &Value) -> String {
           .chars()
           .take(40)
           .collect();
-        format!("写入剪贴板「{text}」")
+        format!("Menulis ke papan klip \"{text}\"")
       } else {
-        "读取剪贴板".to_string()
+        "Membaca papan klip".to_string()
       }
     }
     "desktop_open" => {
       let target = args.get("target").and_then(|v| v.as_str()).unwrap_or("");
-      format!("打开应用/链接：{target}")
+      format!("Membuka aplikasi/tautan: {target}")
     }
     "desktop_file" => {
       let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("read");
       let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-      format!("文件操作 {action}：{path}")
+      format!("Tindakan berkas {action}: {path}")
     }
     "desktop_browser" => {
       let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("fetch");
@@ -520,7 +519,7 @@ pub fn summarize_tool_call(name: &str, args: &Value) -> String {
       } else {
         args.get("url").and_then(|v| v.as_str()).unwrap_or("")
       };
-      format!("后台浏览 {action}：{detail}")
+      format!("Penjelajahan latar belakang {action}: {detail}")
     }
     "desktop_shell" => {
       let cmd: String = args
@@ -530,11 +529,11 @@ pub fn summarize_tool_call(name: &str, args: &Value) -> String {
         .chars()
         .take(120)
         .collect();
-      format!("执行终端命令：\n{cmd}")
+      format!("Menjalankan perintah terminal:\n{cmd}")
     }
-    "desktop_ui_tree" => "读取前台控件树".to_string(),
-    "desktop_screenshot" => "截取屏幕".to_string(),
-    _ => format!("桌面工具 {name}"),
+    "desktop_ui_tree" => "Membaca pohon kontrol depan".to_string(),
+    "desktop_screenshot" => "Mengambil tangkapan layar".to_string(),
+    _ => format!("Alat desktop {name}"),
   }
 }
 

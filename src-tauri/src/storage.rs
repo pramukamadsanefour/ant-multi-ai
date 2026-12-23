@@ -1169,6 +1169,232 @@ pub fn default_prompt_templates() -> Vec<PromptTemplate> {
   ]
 }
 
+
+// ---------------------------------------------------------------------------
+// Migrasi label/templat bawaan lama (Mandarin) ke Bahasa Indonesia.
+//
+// Hanya nilai yang PERSIS dikenal sebagai keluaran aplikasi versi lama yang
+// diganti. Isi buatan pengguna (templat sendiri, skill sendiri, riwayat
+// percakapan, nama grup/peran) tidak disentuh.
+// ---------------------------------------------------------------------------
+
+pub fn normalize_legacy_stage_label(label: &str) -> String {
+  let clean = label.trim();
+  match clean {
+    "方案初稿" => "Draf usulan".to_string(),
+    "交叉评审" => "Tinjauan silang".to_string(),
+    "综合定稿" => "Kesimpulan akhir".to_string(),
+    "指挥拆解" => "Pemecahan tugas komandan".to_string(),
+    "思考中…" | "思考中..." => "Berpikir…".to_string(),
+    "输入中…" | "输入中..." => "Mengetik…".to_string(),
+    "等待授权…" | "等待授权..." => "Menunggu persetujuan…".to_string(),
+    "等待确认" => "Menunggu konfirmasi".to_string(),
+    "已读取笔记，继续回复…" => "Catatan sudah dibaca, melanjutkan balasan…".to_string(),
+    "已执行桌面操作，等待继续…" => "Operasi desktop selesai, menunggu untuk melanjutkan…".to_string(),
+    "收到远程指令，正在处理…" => "Perintah jarak jauh diterima, sedang diproses…".to_string(),
+    "远程处理中" => "Sedang diproses dari jarak jauh".to_string(),
+    "已允许，继续生成…" => "Diizinkan, melanjutkan pembuatan balasan…".to_string(),
+    "已拒绝该操作" => "Operasi tersebut ditolak".to_string(),
+    "已发送至远程电脑执行…" => "Sudah dikirim ke komputer jarak jauh untuk dijalankan…".to_string(),
+    "已拒绝，继续处理…" => "Ditolak, melanjutkan proses…".to_string(),
+    "已授权，继续执行…" => "Diizinkan, melanjutkan pelaksanaan…".to_string(),
+    "已拒绝，等待回复…" => "Ditolak, menunggu balasan…".to_string(),
+    "远程已拒绝，继续处理…" => "Ditolak dari jarak jauh, melanjutkan proses…".to_string(),
+    "远程已授权，继续执行…" => "Diizinkan dari jarak jauh, melanjutkan pelaksanaan…".to_string(),
+    _ => {
+      for (legacy, current) in [
+        ("指挥派单 · R", "Penugasan komandan · R"),
+        ("指挥汇总 · R", "Rangkuman komandan · R"),
+        ("指挥派单·R", "Penugasan komandan · R"),
+        ("指挥汇总·R", "Rangkuman komandan · R"),
+      ] {
+        if let Some(round) = clean.strip_prefix(legacy) {
+          if !round.is_empty() && round.chars().all(|c| c.is_ascii_digit()) {
+            return format!("{current}{round}");
+          }
+        }
+      }
+      clean.to_string()
+    }
+  }
+}
+
+pub fn normalize_legacy_sender_name(name: &str) -> String {
+  let clean = name.trim();
+  match clean {
+    "我" => "Saya".to_string(),
+    "助手" => "Asisten".to_string(),
+    "成员" => "Anggota".to_string(),
+    "指挥官" => "Komandan".to_string(),
+    "待登录账号" => "Akun belum masuk".to_string(),
+    "已登录账号" => "Akun sudah masuk".to_string(),
+    _ => {
+      if let Some(num) = clean.strip_prefix("账号 ").or_else(|| clean.strip_prefix("账号")) {
+        let num = num.trim();
+        if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) {
+          return format!("Akun {num}");
+        }
+      }
+      name.to_string()
+    }
+  }
+}
+
+pub fn normalize_legacy_account_alias(alias: &str) -> String {
+  normalize_legacy_sender_name(alias)
+}
+
+/// Penanda protokol lama di dalam konteks bersama/riwayat yang dikutip ulang
+/// ke prompt baru diganti penanda Indonesianya. Isi lain tidak diubah.
+pub fn sanitize_legacy_prompt_markers(text: &str) -> String {
+  let mut out = text.to_string();
+  for (legacy, current) in [
+    ("[阶段要求]", "[Ketentuan tahap]"),
+    ("[上文纪要]", "[Ringkasan percakapan sebelumnya]"),
+    ("[当前问题]", "[Pertanyaan saat ini]"),
+    ("[接力标记说明]", "[Penjelasan penanda estafet]"),
+    ("[角色设定]", "[Pengaturan peran]"),
+    ("[角色设定：", "[Pengaturan peran: "),
+    ("[用户消息]", "[Pesan pengguna]"),
+    ("（请直接回答「当前问题」，不要复述上方方括号标题）", "(Jawab langsung \"pertanyaan saat ini\"; jangan ulangi judul dalam kurung siku di atas)"),
+    ("请针对「当前问题」给出清晰完整的初始方案与关键依据。", "Berikan rancangan awal yang jelas dan lengkap beserta bukti kuncinya untuk \"pertanyaan saat ini\"."),
+    ("- 提问:", "- Pertanyaan:"),
+    ("- 提问：", "- Pertanyaan:"),
+    ("【本轮结论汇总】", "[Ringkasan kesimpulan putaran ini]"),
+    ("[本轮结论汇总]", "[Ringkasan kesimpulan putaran ini]"),
+  ] {
+    if out.contains(legacy) {
+      out = out.replace(legacy, current);
+    }
+  }
+  out
+}
+
+const LEGACY_BUILTIN_TEMPLATES: &[(&str, &str, &str)] = &[
+  ("builtin-sum", "总结核心要点", "请用条理清晰的分点方式总结以上内容的核心结论、关键数据与待办事项：\n"),
+  ("builtin-tr", "中英专业翻译", "请将以下内容自然准确地翻译为简体中文（如原文已是中文则译为地道英文），保留专业术语：\n"),
+  ("builtin-code", "代码审查与优化", "请审查以下代码或报错信息，指出潜在 bug、性能隐患并给出直接可运行的修改方案：\n"),
+  ("builtin-polish", "润色与精简表达", "请在不改变原意的前提下润色以下文案，使表达更简洁、专业且重点突出：\n"),
+];
+
+pub fn migrate_legacy_builtin_template(template: &mut PromptTemplate) -> bool {
+  let Some((_, legacy_title, legacy_content)) = LEGACY_BUILTIN_TEMPLATES
+    .iter()
+    .find(|(id, _, _)| *id == template.id)
+  else {
+    return false;
+  };
+  // Hanya templat bawaan yang belum pernah diubah pengguna: judul dan isi
+  // harus persis versi Mandarin lama. Bila salah satu sudah diubah, itu
+  // templat pengguna dan dibiarkan.
+  if template.title != *legacy_title || template.content != *legacy_content {
+    return false;
+  }
+  let Some(current) = default_prompt_templates()
+    .into_iter()
+    .find(|t| t.id == template.id)
+  else {
+    return false;
+  };
+  template.title = current.title;
+  template.content = current.content;
+  true
+}
+
+const LEGACY_SKILL_PRESETS: &[(&str, &str, &str, &str, &str, &str)] = &[
+  (
+    "极致简洁中文",
+    "约束各成员直接给结论和关键点，禁止寒暄和铺垫。",
+    "统一使用简体中文回复；直接给结论、关键依据和可执行方案，禁止客套和冗余铺垫。",
+    "Bahasa Indonesia ringkas",
+    "Setiap anggota langsung memberi kesimpulan dan poin kunci, tanpa basa-basi atau pembukaan bertele-tele.",
+    "Selalu balas dalam Bahasa Indonesia; langsung beri kesimpulan, bukti kunci, dan rencana yang bisa dijalankan, tanpa basa-basi dan pembukaan berlebihan.",
+  ),
+  (
+    "架构与风险评审",
+    "从稳定性、边界情况、安全性和性能四个维度输出意见。",
+    "分析技术方案时优先检查边界情况、并发竞争、权限安全与资源占用，明确指出取舍与潜在风险。",
+    "Tinjauan arsitektur dan risiko",
+    "Beri pendapat dari empat sisi: stabilitas, kasus batas, keamanan, dan kinerja.",
+    "Saat menganalisis rancangan teknis, periksa lebih dulu kasus batas, persaingan konkurensi, keamanan izin, dan pemakaian sumber daya; sebutkan dengan jelas pertimbangan dan risiko potensialnya.",
+  ),
+  (
+    "交叉事实核查",
+    "要求先指出前序发言或前提中的漏洞，再补充新结论。",
+    "若共享上下文或前序成员发言存在矛盾、假设漏洞或遗漏，请先指出修正，再给出补充判断。",
+    "Pemeriksaan fakta silang",
+    "Minta anggota menunjukkan celah pada pernyataan atau premis sebelumnya sebelum menambah kesimpulan baru.",
+    "Jika konteks bersama atau pernyataan anggota sebelumnya mengandung pertentangan, celah asumsi, atau kekurangan, tunjukkan dan perbaiki dulu, baru berikan penilaian tambahan.",
+  ),
+];
+
+pub fn migrate_legacy_skill_preset(skill: &mut GroupSharedSkill) -> bool {
+  for (name, desc, content, new_name, new_desc, new_content) in LEGACY_SKILL_PRESETS {
+    if skill.name == *name && skill.description == *desc && skill.content == *content {
+      skill.name = (*new_name).to_string();
+      skill.description = (*new_desc).to_string();
+      skill.content = (*new_content).to_string();
+      return true;
+    }
+  }
+  false
+}
+
+pub fn normalize_legacy_approval(approval: &mut DirectApprovalRequest) -> bool {
+  let mut changed = false;
+  let summary = match approval.summary.trim() {
+    "Muse 请求授权确认" => Some("Muse meminta konfirmasi izin"),
+    "等待确认：Muse 请求授权确认" => Some("Menunggu konfirmasi: Muse meminta konfirmasi izin"),
+    "请求授权确认" => Some("Meminta konfirmasi izin"),
+    "Hark 请求授权确认" => Some("Hark meminta konfirmasi izin"),
+    _ => None,
+  };
+  if let Some(summary) = summary {
+    approval.summary = summary.to_string();
+    changed = true;
+  }
+  for option in &mut approval.options {
+    let label = match option.label.trim() {
+      "允许" => Some("Izinkan"),
+      "允许一次" => Some("Izinkan sekali"),
+      "允许本次" => Some("Izinkan kali ini"),
+      "允许填充" => Some("Izinkan pengisian"),
+      "本次任务允许" => Some("Izinkan untuk tugas ini"),
+      "始终允许" => Some("Selalu izinkan"),
+      "拒绝" => Some("Tolak"),
+      "始终拒绝" => Some("Selalu tolak"),
+      "取消" => Some("Batal"),
+      "确认" => Some("Konfirmasi"),
+      _ => None,
+    };
+    if let Some(label) = label {
+      option.label = label.to_string();
+      changed = true;
+    }
+  }
+  changed
+}
+
+pub fn normalize_legacy_message_labels(message: &mut GroupChatMessage) -> bool {
+  let mut changed = false;
+  if let Some(label) = message.stage_label.clone() {
+    let normalized = normalize_legacy_stage_label(&label);
+    if normalized != label {
+      message.stage_label = Some(normalized);
+      changed = true;
+    }
+  }
+  let sender = normalize_legacy_sender_name(&message.sender_name);
+  if sender != message.sender_name {
+    message.sender_name = sender;
+    changed = true;
+  }
+  if let Some(approval) = message.pending_approval.as_mut() {
+    changed |= normalize_legacy_approval(approval);
+  }
+  changed
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomProviderRecord {
@@ -1500,7 +1726,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("账号 {}", &uuid[..8]));
+        .unwrap_or_else(|| format!("Akun {}", &uuid[..8]));
       let created_at_ms = item_obj
         .get("createdAtMs")
         .or_else(|| item_obj.get("created_at_ms"))
@@ -1632,6 +1858,15 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
 
+      let alias = if auto_alias {
+        let normalized = normalize_legacy_account_alias(&alias);
+        if normalized != alias {
+          dirty = true;
+        }
+        normalized
+      } else {
+        alias
+      };
       accounts.push(AccountRecord {
         provider_id,
         uuid,
@@ -2367,12 +2602,16 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             .get("sender")
             .filter(|v| !v.is_null())
             .and_then(parse_key_or_legacy_muse);
-          let sender_name = msg_obj
+          let raw_sender_name = msg_obj
             .get("senderName")
             .or_else(|| msg_obj.get("sender_name"))
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
+          let sender_name = normalize_legacy_sender_name(&raw_sender_name);
+          if sender_name != raw_sender_name {
+            dirty = true;
+          }
           let content = msg_obj
             .get("content")
             .and_then(|v| v.as_str())
@@ -2396,7 +2635,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming => {
               dirty = true;
               if content.trim().is_empty() {
-                error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
+                error.get_or_insert_with(|| "Pembuatan balasan belum selesai saat aplikasi terakhir ditutup".to_string());
                 GroupReplyStatus::Error
               } else {
                 GroupReplyStatus::Done
@@ -2414,12 +2653,16 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
               }
             }
           }
-          let stage_label = msg_obj
+          let raw_stage_label = msg_obj
             .get("stageLabel")
             .or_else(|| msg_obj.get("stage_label"))
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+          let stage_label = raw_stage_label.as_deref().map(normalize_legacy_stage_label);
+          if stage_label != raw_stage_label {
+            dirty = true;
+          }
           let hop_depth = msg_obj
             .get("hopDepth")
             .or_else(|| msg_obj.get("hop_depth"))
@@ -2432,10 +2675,15 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-          let pending_approval = msg_obj
+          let mut pending_approval = msg_obj
             .get("pendingApproval")
             .or_else(|| msg_obj.get("pending_approval"))
             .and_then(|v| serde_json::from_value::<DirectApprovalRequest>(v.clone()).ok());
+          if let Some(approval) = pending_approval.as_mut() {
+            if normalize_legacy_approval(approval) {
+              dirty = true;
+            }
+          }
           let note_actions = msg_obj
             .get("noteActions")
             .or_else(|| msg_obj.get("note_actions"))
@@ -2478,7 +2726,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             .filter(|s| !s.is_empty());
           let status = if status == GroupReplyStatus::WaitingApproval && pending_approval.is_none() {
             dirty = true;
-            error.get_or_insert_with(|| "上次授权请求状态不完整".to_string());
+            error.get_or_insert_with(|| "Status permintaan izin sebelumnya tidak lengkap".to_string());
             GroupReplyStatus::Error
           } else {
             status
@@ -2510,12 +2758,16 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         dirty = true;
       }
 
-      let shared_context: String = item_obj
+      let raw_shared_context: String = item_obj
         .get("sharedContext")
         .or_else(|| item_obj.get("shared_context"))
         .and_then(|v| v.as_str())
         .map(|s| s.trim().chars().take(8000).collect())
         .unwrap_or_default();
+      let shared_context = sanitize_legacy_prompt_markers(&raw_shared_context);
+      if shared_context != raw_shared_context {
+        dirty = true;
+      }
 
       let mut shared_skills = Vec::new();
       let mut seen_skill_ids = HashSet::new();
@@ -2569,13 +2821,17 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             }
           };
           seen_skill_ids.insert(sk_id.clone());
-          shared_skills.push(GroupSharedSkill {
+          let mut skill = GroupSharedSkill {
             id: sk_id,
             name: sk_name,
             description: sk_desc,
             content: sk_content,
             enabled: sk_enabled,
-          });
+          };
+          if migrate_legacy_skill_preset(&mut skill) {
+            dirty = true;
+          }
+          shared_skills.push(skill);
         }
       }
 
@@ -2745,20 +3001,23 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
   });
   for chat in &mut cue_direct_chats {
     for msg in &mut chat.messages {
+      if normalize_legacy_message_labels(msg) {
+        dirty = true;
+      }
       if matches!(
         msg.status,
         GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming
       ) {
         dirty = true;
         if msg.content.trim().is_empty() {
-          msg.error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
+          msg.error.get_or_insert_with(|| "Pembuatan balasan belum selesai saat aplikasi terakhir ditutup".to_string());
           msg.status = GroupReplyStatus::Error;
         } else {
           msg.status = GroupReplyStatus::Done;
         }
       } else if msg.status == GroupReplyStatus::WaitingApproval && msg.pending_approval.is_none() {
         dirty = true;
-        msg.error.get_or_insert_with(|| "上次授权请求状态不完整".to_string());
+        msg.error.get_or_insert_with(|| "Status permintaan izin sebelumnya tidak lengkap".to_string());
         msg.status = GroupReplyStatus::Error;
       }
     }
@@ -2769,13 +3028,16 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
     }
     for topic in &mut chat.archived_topics {
       for msg in &mut topic.messages {
+        if normalize_legacy_message_labels(msg) {
+          dirty = true;
+        }
         if matches!(
           msg.status,
           GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming
         ) {
           dirty = true;
           if msg.content.trim().is_empty() {
-            msg.error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
+            msg.error.get_or_insert_with(|| "Pembuatan balasan belum selesai saat aplikasi terakhir ditutup".to_string());
             msg.status = GroupReplyStatus::Error;
           } else {
             msg.status = GroupReplyStatus::Done;
@@ -2795,11 +3057,16 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
     .and_then(|v| serde_json::from_value::<Vec<ProxyPool>>(v.clone()).ok())
     .unwrap_or_default();
 
-  let prompt_templates = root
+  let mut prompt_templates = root
     .get("promptTemplates")
     .or_else(|| root.get("prompt_templates"))
     .and_then(|v| serde_json::from_value::<Vec<PromptTemplate>>(v.clone()).ok())
     .unwrap_or_else(default_prompt_templates);
+  for template in &mut prompt_templates {
+    if migrate_legacy_builtin_template(template) {
+      dirty = true;
+    }
+  }
 
   let mut seen_note_ids = std::collections::HashSet::new();
   let mut notes: Vec<NoteRecord> = root
@@ -3725,5 +3992,94 @@ mod tests {
     assert!(!ExternalAgentRecord::is_local_only_endpoint("https://api.openai.com/v1"));
     assert!(!ExternalAgentRecord::is_local_only_endpoint("https://openrouter.ai/api/v1"));
     assert!(!ExternalAgentRecord::is_local_only_endpoint(""));
+  }
+
+  #[test]
+  fn migrate_legacy_mandarin_labels_templates_and_presets_only() {
+    let raw = json!({
+      "version": STORE_VERSION,
+      "accounts": [{
+        "providerId": "muse",
+        "uuid": "00000000-0000-4000-8000-000000000021",
+        "alias": "账号 3",
+        "autoAlias": true
+      }],
+      "groupChats": [{
+        "id": "g1",
+        "name": "Semua",
+        "members": [],
+        "createdAtMs": 1,
+        "sharedContext": "[上文纪要]\n- 提问: halo",
+        "sharedSkills": [
+          {
+            "id": "s1",
+            "name": "极致简洁中文",
+            "description": "约束各成员直接给结论和关键点，禁止寒暄和铺垫。",
+            "content": "统一使用简体中文回复；直接给结论、关键依据和可执行方案，禁止客套和冗余铺垫。",
+            "enabled": true
+          },
+          {
+            "id": "s2",
+            "name": "Skill saya",
+            "description": "buatan pengguna",
+            "content": "Isi pengguna tetap",
+            "enabled": true
+          }
+        ],
+        "messages": [{
+          "id": "m1",
+          "role": "assistant",
+          "senderName": "指挥官",
+          "content": "isi riwayat tetap",
+          "createdAtMs": 2,
+          "status": "done",
+          "stageLabel": "方案初稿"
+        }, {
+          "id": "m2",
+          "role": "assistant",
+          "senderName": "Bona",
+          "content": "x",
+          "createdAtMs": 3,
+          "status": "done",
+          "stageLabel": "指挥派单 · R2"
+        }]
+      }],
+      "promptTemplates": [
+        {
+          "id": "builtin-sum",
+          "shortcut": "sum",
+          "title": "总结核心要点",
+          "content": "请用条理清晰的分点方式总结以上内容的核心结论、关键数据与待办事项：\n"
+        },
+        {
+          "id": "builtin-tr",
+          "shortcut": "tr",
+          "title": "Judul saya",
+          "content": "Isi templat saya"
+        },
+        {
+          "id": "custom-1",
+          "shortcut": "x",
+          "title": "总结核心要点",
+          "content": "请用条理清晰的分点方式总结以上内容的核心结论、关键数据与待办事项：\n"
+        }
+      ]
+    });
+    let (store, dirty) = migrate_from_value(raw).expect("migrate legacy labels");
+    assert!(dirty);
+    assert_eq!(store.accounts[0].alias, "Akun 3");
+    let group = &store.group_chats[0];
+    assert_eq!(group.messages[0].stage_label.as_deref(), Some("Draf usulan"));
+    assert_eq!(group.messages[0].sender_name, "Komandan");
+    assert_eq!(group.messages[0].content, "isi riwayat tetap");
+    assert_eq!(group.messages[1].stage_label.as_deref(), Some("Penugasan komandan · R2"));
+    assert!(group.shared_context.contains("[Ringkasan percakapan sebelumnya]"));
+    assert!(group.shared_context.contains("- Pertanyaan: halo"));
+    assert_eq!(group.shared_skills[0].name, "Bahasa Indonesia ringkas");
+    assert!(!group.shared_skills[0].content.chars().any(|c| ('\u{3400}'..='\u{9fff}').contains(&c)));
+    assert_eq!(group.shared_skills[1].content, "Isi pengguna tetap");
+    assert_eq!(store.prompt_templates[0].title, "Ringkas poin utama");
+    assert_eq!(store.prompt_templates[1].title, "Judul saya");
+    assert_eq!(store.prompt_templates[2].title, "总结核心要点");
   }
 }

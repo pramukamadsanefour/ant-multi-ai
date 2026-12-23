@@ -587,11 +587,11 @@ export const indonesian = {
   "校验中": "Memverifikasi",
   "正在替换": "Mengganti",
   // Konten preset skill grup (ditambah 2026-12-13)
-  "统一使用简体中文回复；直接给结论、关键依据和可执行方案，禁止客套和冗余铺垫。": "Selalu balas dalam Bahasa Indonesia; langsung ke kesimpulan, bukti kunci, dan langkah yang bisa dijalankan. Tanpa basa-basi dan pengantar bertele-tele.",
+  "统一使用简体中文回复；直接给结论、关键依据和可执行方案，禁止客套和冗余铺垫。": "Selalu balas dalam Bahasa Indonesia; langsung beri kesimpulan, bukti kunci, dan rencana yang bisa dijalankan, tanpa basa-basi dan pembukaan berlebihan.",
   "分析技术方案时优先检查边界情况、并发竞争、权限安全与资源占用，明确指出取舍与潜在风险。": "Saat meninjau rancangan teknis, periksa dulu kasus tepi, race condition konkurensi, keamanan izin, dan pemakaian sumber daya; sebutkan trade-off dan risiko potensial secara eksplisit.",
   "若共享上下文或前序成员发言存在矛盾、假设漏洞或遗漏，请先指出修正，再给出补充判断。": "Jika konteks bersama atau pesan anggota sebelumnya mengandung kontradiksi, asumsi keliru, atau celah, tunjuk dan betulkan dulu, lalu tambahkan penilaianmu.",
   // Penyelesaian terjemahan 2026-12-13 — bagian 1
-  "极致简洁中文": "Bahasa Mandarin Sederhana Ringkas",
+  "极致简洁中文": "Bahasa Indonesia ringkas",
   "约束各成员直接给结论和关键点，禁止寒暄和铺垫。": "Minta setiap anggota langsung menyampaikan kesimpulan dan poin utama, tanpa pembukaan.",
   "架构与风险评审": "Tinjauan Arsitektur dan Risiko",
   "从稳定性、边界情况、安全性和性能四个维度输出意见。": "Tinjau stabilitas, kasus tepi, keamanan, dan kinerja.",

@@ -79,19 +79,19 @@ for key in ("LSSupportsOpeningDocumentsInPlace", "UIFileSharingEnabled"):
 if "        NSLocalNetworkUsageDescription:" not in text:
     text = text.replace(
         "        LSRequiresIPhoneOS: true\n",
-        "        LSRequiresIPhoneOS: true\n        NSLocalNetworkUsageDescription: 用于局域网多端加密同步账号与登录态\n",
+        "        LSRequiresIPhoneOS: true\n        NSLocalNetworkUsageDescription: Untuk sinkronisasi terenkripsi akun dan sesi masuk antarperangkat di jaringan lokal\n",
         1,
     )
 if "        NSCameraUsageDescription:" not in text:
     text = text.replace(
-        "        NSLocalNetworkUsageDescription: 用于局域网多端加密同步账号与登录态\n",
-        "        NSLocalNetworkUsageDescription: 用于局域网多端加密同步账号与登录态\n        NSCameraUsageDescription: 用于扫描局域网同步二维码，快速导入账号与登录态\n",
+        "        NSLocalNetworkUsageDescription: Untuk sinkronisasi terenkripsi akun dan sesi masuk antarperangkat di jaringan lokal\n",
+        "        NSLocalNetworkUsageDescription: Untuk sinkronisasi terenkripsi akun dan sesi masuk antarperangkat di jaringan lokal\n        NSCameraUsageDescription: Untuk memindai kode QR sinkronisasi jaringan lokal dan mengimpor akun serta sesi masuk dengan cepat\n",
         1,
     )
 if "        NSMicrophoneUsageDescription:" not in text:
     text = text.replace(
-        "        NSCameraUsageDescription: 用于扫描局域网同步二维码，快速导入账号与登录态\n",
-        "        NSCameraUsageDescription: 用于扫描局域网同步二维码，快速导入账号与登录态\n        NSMicrophoneUsageDescription: 用于在 AI 助手页面中进行实时语音对话\n",
+        "        NSCameraUsageDescription: Untuk memindai kode QR sinkronisasi jaringan lokal dan mengimpor akun serta sesi masuk dengan cepat\n",
+        "        NSCameraUsageDescription: Untuk memindai kode QR sinkronisasi jaringan lokal dan mengimpor akun serta sesi masuk dengan cepat\n        NSMicrophoneUsageDescription: Untuk percakapan suara langsung di halaman asisten AI\n",
         1,
     )
 if "        NSAppTransportSecurity:" not in text:

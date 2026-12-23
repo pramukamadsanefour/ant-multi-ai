@@ -104,6 +104,8 @@ jobs:
         with:
           workspaces: ./src-tauri -> target
       - run: npm ci
+      - name: Periksa sisa Mandarin tampil/terkirim
+        run: node scripts/check-no-mandarin.mjs
       - name: Set Android version code
         env:
           GH_TOKEN: ${{ github.token }}
@@ -163,6 +165,13 @@ jobs:
           console.log(`Android versionName: ${versionName} (semver internal ${semver}), versionCode: ${versionCode}`);
           NODE
       - run: npm run tauri -- android init --ci --skip-targets-install
+      - name: Periksa kompilasi uji Rust Android
+        env:
+          CC_aarch64_linux_android: ${{ env.NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
+          CXX_aarch64_linux_android: ${{ env.NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++
+          AR_aarch64_linux_android: ${{ env.NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ env.NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
+        run: cargo check --tests --target aarch64-linux-android --manifest-path src-tauri/Cargo.toml --lib
       - name: Version name dua angka di APK
         run: |
           set -euo pipefail

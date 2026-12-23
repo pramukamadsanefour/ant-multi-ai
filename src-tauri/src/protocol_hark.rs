@@ -494,7 +494,7 @@ fn extract_hark_pending_approval_inner(
               .and_then(|v| v.as_str())
               .map(str::trim)
               .filter(|s| !s.is_empty())
-              .unwrap_or("Hark 请求授权确认")
+              .unwrap_or("Hark meminta konfirmasi izin")
               .to_string();
 
             let mut options = Vec::new();
@@ -521,12 +521,12 @@ fn extract_hark_pending_approval_inner(
                 .filter(|s| !s.is_empty())
               {
                 options.push(DirectApprovalOption {
-                  label: "允许填充".to_string(),
+                  label: "Izinkan pengisian".to_string(),
                   decision: serde_json::json!({ "approved": true, "secretId": first_id }).to_string(),
                   destructive: false,
                 });
                 options.push(DirectApprovalOption {
-                  label: "拒绝".to_string(),
+                  label: "Tolak".to_string(),
                   decision: serde_json::json!({ "approved": false }).to_string(),
                   destructive: true,
                 });
@@ -534,12 +534,12 @@ fn extract_hark_pending_approval_inner(
             }
             if options.is_empty() {
               options.push(DirectApprovalOption {
-                label: "允许".to_string(),
+                label: "Izinkan".to_string(),
                 decision: "approve".to_string(),
                 destructive: false,
               });
               options.push(DirectApprovalOption {
-                label: "拒绝".to_string(),
+                label: "Tolak".to_string(),
                 decision: "deny".to_string(),
                 destructive: true,
               });

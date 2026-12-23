@@ -602,9 +602,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     capturedTypedIdentity = ""
     staleResetDone = false
     hasConfirmedAuth = false
-    backButton.setTitle(AccountSessionLanguage.text("← 返回", "← Back"), for: .normal)
-    reloadButton.setTitle(AccountSessionLanguage.text("刷新", "Refresh"), for: .normal)
-    popupCloseButton.setTitle(AccountSessionLanguage.text("关闭弹窗", "Close"), for: .normal)
+    backButton.setTitle(AccountSessionLanguage.text("← 返回", "← Back", "← Kembali"), for: .normal)
+    reloadButton.setTitle(AccountSessionLanguage.text("刷新", "Refresh", "Muat ulang"), for: .normal)
+    popupCloseButton.setTitle(AccountSessionLanguage.text("关闭弹窗", "Close", "Tutup"), for: .normal)
     titleLabel.text = AccountSessionLanguage.localizeTitle("\(spec.providerName) · \(spec.alias)")
 
     closePopupWebView()
@@ -1003,13 +1003,13 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private func showDownloadMessage(title: String, message: String) {
     guard viewIfLoaded?.window != nil, !isBeingDismissed, presentedViewController == nil else { return }
     let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-    alert.addAction(UIAlertAction(title: AccountSessionLanguage.text("确定", "OK"), style: .default))
+    alert.addAction(UIAlertAction(title: AccountSessionLanguage.text("确定", "OK", "OK"), style: .default))
     present(alert, animated: true)
   }
 
   private func showDownloadFailure(_ error: Error) {
     showDownloadMessage(
-      title: AccountSessionLanguage.text("下载失败", "Download failed"),
+      title: AccountSessionLanguage.text("下载失败", "Download failed", "Unduhan gagal"),
       message: error.localizedDescription
     )
   }
@@ -1058,7 +1058,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     popupWebView = popup
     popupCommitted = false
     popupDomainLabel.text = navigationAction.request.url?.host.map { "🔒 \($0)" }
-      ?? AccountSessionLanguage.text("登录窗口", "Sign-in window")
+      ?? AccountSessionLanguage.text("登录窗口", "Sign-in window", "Jendela masuk")
     return popup
   }
 
@@ -1632,7 +1632,7 @@ extension AccountWebViewController: WKDownloadDelegate {
         do {
           try fileManager.moveItem(at: file, to: destination)
           showDownloadMessage(
-            title: AccountSessionLanguage.text("下载完成", "Download complete"),
+            title: AccountSessionLanguage.text("下载完成", "Download complete", "Unduhan selesai"),
             message: AccountSessionLanguage.text(
               "已保存到「文件」→「叠号」→ Downloads：\(name)",
               "Saved in Files → 叠号 → Downloads: \(name)"

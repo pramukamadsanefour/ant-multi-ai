@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "Pendamping Peramban Ant Multi AI"
+  },
+  "extDesc": {
+    "message": "Hubungkan ke Ant Multi AI desktop lokal agar Muse, Hark, Cue, Dot, Xiaodou, dan model khusus dapat membaca halaman dengan aman dan mengotomatiskan Chrome."
+  },
+  "actionTitle": {
+    "message": "Buka panel samping Ant Multi AI"
+  }
+}

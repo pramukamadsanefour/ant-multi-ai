@@ -87,7 +87,7 @@
 
   async function attach(tabId) {
     if (!chrome.debugger) {
-      throw new Error("当前浏览器不支持 debugger API");
+      throw new Error("Peramban ini tidak mendukung API debugger");
     }
     const existing = sessions.get(tabId);
     if (existing) {
@@ -585,7 +585,7 @@
 
   async function dispatchKeyPressCdp(tabId, rawKey, modifiers = []) {
     const k = String(rawKey || "").trim();
-    if (!k) throw new Error("按键名称不能为空");
+    if (!k) throw new Error("Nama tombol tidak boleh kosong");
     const def = KEY_DEFS[k.toLowerCase()] || {
       key: k,
       code: k.length === 1 ? `Key${k.toUpperCase()}` : k,
@@ -664,13 +664,13 @@
     if (!meta) {
       return {
         ok: false,
-        error: `CDP 未找到目标元素 (${elementId || "?"})，请先 observe 刷新。`,
+        error: `CDP tidak menemukan elemen tujuan (${elementId || "?"}); jalankan observe untuk memuat ulang dulu.`,
       };
     }
 
     const pos = await resolveClickCenter(tabId, meta);
     if (!pos) {
-      return { ok: false, error: `目标元素 [${elementId}] 当前不可见，请先滚动或 observe。` };
+      return { ok: false, error: `Elemen tujuan [${elementId}] saat ini tidak terlihat; gulir atau jalankan observe dulu.` };
     }
     await flashHighlightRectCdp(tabId, pos.rect);
 
@@ -819,7 +819,7 @@
       }).catch(() => null);
       const objectId = resolved?.object?.objectId;
       if (!objectId) {
-        return { ok: false, error: "无法定位原生下拉框节点" };
+        return { ok: false, error: "Tidak dapat menemukan simpul dropdown asli" };
       }
       const res = await sendCmd(tabId, "Runtime.callFunctionOn", {
         objectId,
@@ -832,17 +832,17 @@
             opts.find((o) => o.value === targetVal) ||
             opts.find((o) => trim(o.textContent) === targetVal) ||
             opts.find((o) => trim(o.textContent).includes(targetVal));
-          if (!matched) return { ok: false, error: "下拉框中未找到选项: " + targetVal };
+          if (!matched) return { ok: false, error: "Pilihan tidak ditemukan dalam dropdown: " + targetVal };
           this.value = matched.value;
           this.dispatchEvent(new Event("input", { bubbles: true }));
           this.dispatchEvent(new Event("change", { bubbles: true }));
           return { ok: true, detail: "selected " + matched.value + " (CDP)" };
         }`,
       });
-      return res?.result?.value || { ok: false, error: "下拉选择执行失败" };
+      return res?.result?.value || { ok: false, error: "Pemilihan dropdown gagal dijalankan" };
     }
 
-    return { ok: false, error: `CDP 不支持的动作类型: ${kind}` };
+    return { ok: false, error: `Jenis tindakan tidak didukung CDP: ${kind}` };
   }
 
   self.DiehaoCdpEngine = {

@@ -1,81 +1,81 @@
 const I18N = {
-  zh: {
-    brand: "叠号伴侣",
-    connected: "已连接",
-    connecting: "连接中",
-    authenticating: "鉴权中",
-    disconnected: "未连接",
-    auth_failed: "密钥错误",
-    port: "本地端口",
-    token: "配对密钥",
-    tokenPlaceholder: "从叠号设置复制密钥",
-    saveReconnect: "保存并重连",
-    cfgHint: "在叠号桌面端「设置 → Chrome 浏览器伴侣」开启服务并复制配对密钥。",
-    noAccounts: "暂无可用已登录账号，请在叠号登录或配置 API/CLI",
-    connectFirst: "请先在右上角⚙配置并连接叠号桌面端...",
-    modeChat: "页面问答",
-    modeAgent: "自动操控",
-    includePage: "带网页",
-    includeShot: "带截图",
-    emptyTitle: "使用叠号里的任意 AI 操控当前浏览器",
-    emptyDesc: "支持 Muse、Hark、Cue、ChatGPT Dot、小豆及自定义 API/CLI，保留各账号独立登录态与代理。",
-    inputPlaceholderChat: "针对当前网页提问（Enter 发送，Shift+Enter 换行）",
-    inputPlaceholderAgent: "输入要自动完成的网页任务，例如：提取本页价格并填入表格（Enter 启动）",
-    clear: "清空",
-    stop: "停止",
-    send: "发送",
-    you: "我",
+  id: {
+    brand: "Pendamping Ant Multi AI",
+    connected: "Terhubung",
+    connecting: "Menghubungkan",
+    authenticating: "Mengautentikasi",
+    disconnected: "Tidak terhubung",
+    auth_failed: "Kunci salah",
+    port: "Port lokal",
+    token: "Kunci pasangan",
+    tokenPlaceholder: "Salin kunci dari pengaturan Ant Multi AI",
+    saveReconnect: "Simpan & hubungkan ulang",
+    cfgHint: "Aktifkan layanan di Ant Multi AI desktop, Pengaturan → Pendamping Peramban Chrome, lalu salin kunci pasangannya.",
+    noAccounts: "Belum ada akun masuk yang tersedia; masuk atau atur API/CLI di Ant Multi AI",
+    connectFirst: "Atur dan hubungkan ke Ant Multi AI desktop dulu lewat ⚙ di kanan atas...",
+    modeChat: "Tanya halaman",
+    modeAgent: "Kontrol otomatis",
+    includePage: "Sertakan halaman",
+    includeShot: "Sertakan tangkapan layar",
+    emptyTitle: "Kontrol peramban ini dengan AI apa pun di Ant Multi AI",
+    emptyDesc: "Mendukung Muse, Hark, Cue, ChatGPT Dot, Xiaodou, dan API/CLI khusus, dengan sesi masuk dan proxy terpisah tiap akun.",
+    inputPlaceholderChat: "Bertanya tentang halaman ini (Enter untuk kirim, Shift+Enter baris baru)",
+    inputPlaceholderAgent: "Tulis tugas halaman web yang ingin diotomatiskan, misalnya: ambil harga di halaman ini dan isi ke tabel (Enter untuk mulai)",
+    clear: "Bersihkan",
+    stop: "Berhenti",
+    send: "Kirim",
+    you: "Saya",
     externalTag: "API/CLI",
-    visionTag: "支持截图",
-    approvalTitle: "高危操作确认",
-    approveBtn: "允许执行",
-    rejectBtn: "拒绝并终止",
-    userStepTitle: "需要人工操作",
-    resumeBtn: "我已完成，继续执行",
-    cancelled: "任务已取消",
-    stepPrefix: "步骤",
-    loadingReply: "正在思考或读取页面...",
-    takeoverBtn: "人工接管",
+    visionTag: "Mendukung tangkapan layar",
+    approvalTitle: "Konfirmasi tindakan berisiko tinggi",
+    approveBtn: "Izinkan menjalankan",
+    rejectBtn: "Tolak dan hentikan",
+    userStepTitle: "Perlu tindakan manual",
+    resumeBtn: "Sudah selesai, lanjutkan",
+    cancelled: "Tugas dibatalkan",
+    stepPrefix: "Langkah",
+    loadingReply: "Berpikir atau membaca halaman...",
+    takeoverBtn: "Ambil alih manual",
     engineCdp: "CDP",
     engineDom: "DOM",
-    clipBtn: "剪藏",
-    clipSave: "保存到笔记本",
-    clipClose: "收起",
-    clipSaving: "保存中...",
-    clipSaved: "已保存到「{0}」",
-    saveReplyNote: "存笔记",
-    savedReplyNote: "已存 ✓",
-    noteConfirm: "确认执行",
-    noteReject: "忽略",
-    noteUndo: "撤销",
-    noteStatusExecuted: "已执行",
-    noteStatusPending: "待确认",
-    noteStatusRejected: "已忽略",
-    noteStatusUndone: "已撤销",
-    noteStatusError: "失败",
-    noteKindCreate: "新建",
-    noteKindAppend: "追加",
-    noteKindReplace: "改写",
-    noteKindDelete: "删除",
-    noteKindRead: "读取",
-    refreshAccountsTitle: "刷新账号",
-    settingsTitle: "连接设置",
-    includeShotTitle: "仅支持图片输入的账号生效",
-    clipNoteTitle: "把网页内容保存到笔记本",
-    clipTitlePlaceholder: "笔记标题（留空用当前网页标题）",
-    clipModeCreate: "新建笔记",
-    clipModeAppend: "追加到已有笔记",
-    clipScopeAuto: "智能（有选中取选中）",
-    clipScopePage: "整页可见正文",
-    updateReloading: "正在自动热更新至 v{0}…",
-    updatePendingIdle: "发现新版 v{0}，任务完成后自动更新",
-    updateUpdated: "✓ 已自动热更新至 v{0}",
-    updateManualRequired: "桌面端已升级至 v{0}（当前 v{1}），若使用自选目录请重新加载",
-    updateNowBtn: "立即更新",
-    updateRetryBtn: "重试",
+    clipBtn: "Simpan cuplikan",
+    clipSave: "Simpan ke buku catatan",
+    clipClose: "Tutup",
+    clipSaving: "Menyimpan...",
+    clipSaved: "Tersimpan ke \"{0}\"",
+    saveReplyNote: "Simpan catatan",
+    savedReplyNote: "Tersimpan ✓",
+    noteConfirm: "Konfirmasi menjalankan",
+    noteReject: "Abaikan",
+    noteUndo: "Urungkan",
+    noteStatusExecuted: "Sudah dijalankan",
+    noteStatusPending: "Menunggu konfirmasi",
+    noteStatusRejected: "Diabaikan",
+    noteStatusUndone: "Diurungkan",
+    noteStatusError: "Gagal",
+    noteKindCreate: "Baru",
+    noteKindAppend: "Tambahkan",
+    noteKindReplace: "Tulis ulang",
+    noteKindDelete: "Hapus",
+    noteKindRead: "Baca",
+    refreshAccountsTitle: "Muat ulang akun",
+    settingsTitle: "Pengaturan koneksi",
+    includeShotTitle: "Hanya berlaku untuk akun yang mendukung masukan gambar",
+    clipNoteTitle: "Simpan isi halaman ke buku catatan",
+    clipTitlePlaceholder: "Judul catatan (kosongkan untuk judul halaman)",
+    clipModeCreate: "Catatan baru",
+    clipModeAppend: "Tambahkan ke catatan yang ada",
+    clipScopeAuto: "Cerdas (pilihan bila ada)",
+    clipScopePage: "Seluruh teks yang terlihat",
+    updateReloading: "Memperbarui otomatis ke v{0}…",
+    updatePendingIdle: "Versi baru v{0} ditemukan; diperbarui otomatis setelah tugas selesai",
+    updateUpdated: "✓ Sudah diperbarui otomatis ke v{0}",
+    updateManualRequired: "Desktop sudah diperbarui ke v{0} (saat ini v{1}); muat ulang folder bila memakai folder pilihan sendiri",
+    updateNowBtn: "Perbarui sekarang",
+    updateRetryBtn: "Coba lagi",
   },
   en: {
-    brand: "Diehao Companion",
+    brand: "Ant Multi AI Companion",
     connected: "Connected",
     connecting: "Connecting",
     authenticating: "Auth...",
@@ -83,16 +83,16 @@ const I18N = {
     auth_failed: "Bad Token",
     port: "Local Port",
     token: "Pair Token",
-    tokenPlaceholder: "Paste token from Diehao settings",
+    tokenPlaceholder: "Paste token from Ant Multi AI settings",
     saveReconnect: "Save & Reconnect",
-    cfgHint: "Enable Chrome Companion in Diehao Desktop Settings and copy the pair token.",
-    noAccounts: "No signed-in accounts available in Diehao",
-    connectFirst: "Configure and connect to Diehao Desktop first...",
+    cfgHint: "Enable Chrome Companion in Ant Multi AI Desktop Settings and copy the pair token.",
+    noAccounts: "No signed-in accounts available in Ant Multi AI",
+    connectFirst: "Configure and connect to Ant Multi AI Desktop first...",
     modeChat: "Page Chat",
     modeAgent: "Auto Agent",
     includePage: "Page Text",
     includeShot: "Screenshot",
-    emptyTitle: "Control Chrome with Any Account in Diehao",
+    emptyTitle: "Control Chrome with Any Account in Ant Multi AI",
     emptyDesc: "Supports Muse, Hark, Cue, ChatGPT Dot, Xiaodou and Custom API/CLI with isolated sessions and proxies.",
     inputPlaceholderChat: "Ask about this page (Enter to send, Shift+Enter for newline)",
     inputPlaceholderAgent: "Describe the browser task to automate (Enter to start)",
@@ -153,7 +153,7 @@ const I18N = {
 
 const RELOAD_SNAPSHOT_KEY = "diehao_reload_snapshot";
 
-let lang = (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
+let lang = (navigator.language || "").toLowerCase().startsWith("en") ? "en" : "id";
 let mode = "chat";
 let state = {
   connectionStatus: "disconnected",
@@ -170,16 +170,16 @@ let messages = []; // { id, role: 'user'|'assistant'|'error', label, text, steps
 const $ = (sel) => document.querySelector(sel);
 
 function tr(key) {
-  return I18N[lang][key] || I18N.zh[key] || key;
+  return I18N[lang][key] || I18N.id[key] || key;
 }
 
 function applyLanguage() {
-  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.documentElement.lang = lang === "en" ? "en" : "id";
   document.title = tr("brand");
   const ver = chrome.runtime.getManifest?.()?.version || "";
   const verEl = $("#version-badge");
   if (verEl) verEl.textContent = ver ? `v${ver}` : "";
-  $("#lang-btn").textContent = lang === "zh" ? "EN" : "中";
+  $("#lang-btn").textContent = lang === "id" ? "EN" : "ID";
   $("#refresh-btn").title = tr("refreshAccountsTitle");
   $("#settings-toggle-btn").title = tr("settingsTitle");
   $("#wrap-include-shot").title = tr("includeShotTitle");
@@ -793,7 +793,7 @@ $("#settings-toggle-btn").addEventListener("click", () => {
 });
 
 $("#lang-btn").addEventListener("click", () => {
-  lang = lang === "zh" ? "en" : "zh";
+  lang = lang === "id" ? "en" : "id";
   void chrome.storage.local.set({ diehao_panel_lang: lang });
   applyLanguage();
 });
@@ -919,8 +919,12 @@ async function bootstrap() {
     "diehao_panel_mode",
     RELOAD_SNAPSHOT_KEY,
   ]);
-  if (saved?.diehao_panel_lang === "zh" || saved?.diehao_panel_lang === "en") {
+  if (saved?.diehao_panel_lang === "id" || saved?.diehao_panel_lang === "en") {
     lang = saved.diehao_panel_lang;
+  } else if (saved?.diehao_panel_lang === "zh") {
+    // Pilihan Mandarin lama dimigrasi ke Indonesia.
+    lang = "id";
+    void chrome.storage.local.set({ diehao_panel_lang: lang });
   }
   if (typeof saved?.diehao_selected_account === "string") {
     selectedKey = saved.diehao_selected_account;

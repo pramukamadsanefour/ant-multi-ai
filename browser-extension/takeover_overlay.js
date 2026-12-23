@@ -110,10 +110,10 @@
       <div class="frame" id="dh-frame"></div>
       <div class="bar" id="dh-bar">
         <span class="dot"></span>
-        <span class="label" id="dh-label">叠号 AI 正在运行…</span>
-        <button class="btn warn" id="dh-takeover-btn" type="button">人工接管</button>
-        <button class="btn primary" id="dh-resume-btn" type="button" style="display:none;">交还 AI 继续</button>
-        <button class="btn danger" id="dh-stop-btn" type="button">停止</button>
+        <span class="label" id="dh-label">AI Ant Multi AI sedang berjalan…</span>
+        <button class="btn warn" id="dh-takeover-btn" type="button">Ambil alih manual</button>
+        <button class="btn primary" id="dh-resume-btn" type="button" style="display:none;">Serahkan kembali ke AI</button>
+        <button class="btn danger" id="dh-stop-btn" type="button">Berhenti</button>
       </div>
     `;
 
@@ -136,7 +136,7 @@
     const takeover = state.mode === "takeover";
     const isEn = state.lang
       ? state.lang === "en"
-      : !(navigator.language || "").toLowerCase().startsWith("zh");
+      : (navigator.language || "").toLowerCase().startsWith("en");
     const frame = root.getElementById("dh-frame");
     const bar = root.getElementById("dh-bar");
     const label = root.getElementById("dh-label");
@@ -151,13 +151,13 @@
       (takeover
         ? isEn
           ? "AI paused — take over directly in the page"
-          : "已暂停 AI，你可直接操作页面"
+          : "AI dijeda — silakan operasikan halaman langsung"
         : isEn
-        ? "Diehao AI controlling page…"
-        : "叠号 AI 正在操控…");
-    takeBtn.textContent = isEn ? "Take Over" : "人工接管";
-    resBtn.textContent = isEn ? "Hand Back to AI" : "交还 AI 继续";
-    stopBtn.textContent = isEn ? "Stop" : "停止";
+        ? "Ant Multi AI controlling page…"
+        : "AI Ant Multi AI sedang mengontrol…");
+    takeBtn.textContent = isEn ? "Take Over" : "Ambil alih manual";
+    resBtn.textContent = isEn ? "Hand Back to AI" : "Serahkan kembali ke AI";
+    stopBtn.textContent = isEn ? "Stop" : "Berhenti";
     takeBtn.style.display = takeover ? "none" : "inline-block";
     resBtn.style.display = takeover ? "inline-block" : "none";
   }

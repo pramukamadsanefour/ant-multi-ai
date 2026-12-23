@@ -1542,12 +1542,12 @@ impl MuseNoiseConn {
 fn map_muse_decision_option(raw: &str) -> DirectApprovalOption {
   let clean = raw.trim().to_ascii_lowercase();
   let (label, wire_decision, destructive) = match clean.as_str() {
-    "allow" => ("允许", "allow".to_string(), false),
-    "allow_once" => ("允许一次", "allow_once".to_string(), false),
-    "allow_session" => ("本次任务允许", "allow_session".to_string(), false),
-    "allow_always" | "allow_always_scoped" => ("始终允许", "allow_always".to_string(), false),
-    "deny" => ("拒绝", "deny".to_string(), true),
-    "deny_always" => ("始终拒绝", "deny_always".to_string(), true),
+    "allow" => ("Izinkan", "allow".to_string(), false),
+    "allow_once" => ("Izinkan sekali", "allow_once".to_string(), false),
+    "allow_session" => ("Izinkan untuk tugas ini", "allow_session".to_string(), false),
+    "allow_always" | "allow_always_scoped" => ("Selalu izinkan", "allow_always".to_string(), false),
+    "deny" => ("Tolak", "deny".to_string(), true),
+    "deny_always" => ("Selalu tolak", "deny_always".to_string(), true),
     _ => (raw.trim(), clean.clone(), clean.contains("deny")),
   };
   DirectApprovalOption {
@@ -1577,10 +1577,10 @@ fn build_muse_approval_request(item: &Value, approval_id: String) -> DirectAppro
     .filter(|s| !s.is_empty());
 
   let summary = match (title, desc) {
-    (Some(t), Some(d)) if t != d => format!("{t}：{d}"),
+    (Some(t), Some(d)) if t != d => format!("{t}: {d}"),
     (Some(t), _) => t.to_string(),
     (_, Some(d)) => d.to_string(),
-    _ => "Muse 请求授权确认".to_string(),
+    _ => "Muse meminta konfirmasi izin".to_string(),
   };
 
   let mut options = Vec::new();

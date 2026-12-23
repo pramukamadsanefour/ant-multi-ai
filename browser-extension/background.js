@@ -14,20 +14,63 @@ const DNR_RULE_IDS = [101, 102, 103];
 
 let currentLang = (chrome.i18n?.getUILanguage?.() || navigator.language || "")
   .toLowerCase()
-  .startsWith("zh")
-  ? "zh"
-  : "en";
+  .startsWith("en")
+  ? "en"
+  : "id";
 
-function trBg(zh, en) {
-  return currentLang === "en" ? en : zh;
+const BG_ID = {
+  "Not connected to Ant Multi AI Desktop": "Belum terhubung ke Ant Multi AI desktop",
+  "Notebook request timed out": "Permintaan buku catatan kehabisan waktu",
+  "WebSocket not connected": "WebSocket belum terhubung",
+  "Disconnected from Ant Multi AI Desktop": "Terputus dari Ant Multi AI desktop",
+  "Unable to connect to Ant Multi AI Desktop": "Tidak dapat terhubung ke Ant Multi AI desktop",
+  "AI Paused · Manual takeover active": "AI dijeda · Pengambilalihan manual aktif",
+  "Navigating…": "Menavigasi…",
+  "Failed to extract page content": "Gagal mengambil isi halaman",
+  "No readable browser tab found": "Tidak ada tab peramban yang bisa dibaca",
+  "Only http/https URLs are allowed": "Hanya URL http/https yang diizinkan",
+  "Failed to open new tab": "Gagal membuka tab baru",
+  "Invalid tab ID": "ID tab tidak valid",
+  "Target tab does not exist or was closed": "Tab tujuan tidak ada atau sudah ditutup",
+  "Cannot switch to a tab in an unauthorized window": "Tidak dapat beralih ke tab di jendela yang tidak diizinkan",
+  "No active browser tab found": "Tidak ada tab peramban aktif",
+  "Actions are not supported on this page": "Tindakan tidak didukung di halaman ini",
+  "Page script returned no result": "Skrip halaman tidak mengembalikan hasil",
+  "CDP action did not complete; retry or refresh snapshot": "Tindakan CDP belum selesai; coba lagi atau muat ulang snapshot",
+  "Switched to manual takeover. Complete sign-in, CAPTCHA, or steps in the page, then click Continue.": "Beralih ke pengambilalihan manual. Selesaikan masuk, CAPTCHA, atau langkah di halaman, lalu klik Lanjutkan.",
+  "AI Paused · Manual takeover active — click Hand Back when done": "AI dijeda · Pengambilalihan manual aktif — klik Serahkan Kembali bila selesai",
+  "Resuming…": "Melanjutkan…",
+  "Invalid pair token": "Kunci pasangan tidak valid",
+  "Task cancelled": "Tugas dibatalkan",
+  "Complete the step in the browser and click Continue.": "Selesaikan langkah di peramban lalu klik Lanjutkan.",
+  "Execution failed": "Pelaksanaan gagal",
+  "Another task is running; wait or stop it first": "Tugas lain sedang berjalan; tunggu atau hentikan dulu",
+  "Approved, continuing…": "Diizinkan, melanjutkan…",
+  "Could not extract readable text from this page": "Tidak dapat mengambil teks yang bisa dibaca dari halaman ini",
+  "Web Clip": "Cuplikan web",
+  "Source": "Sumber",
+  "Reply is empty": "Balasan kosong",
+  "Page Q&A Note": "Catatan tanya-jawab halaman",
+  "Page Q&A": "Tanya-jawab halaman",
+  "Browser Companion": "Pendamping Peramban",
+};
+
+// Argumen pertama (Mandarin lama) tidak pernah dikembalikan; bahasa yang
+// dipilih hanya Indonesia atau Inggris.
+function trBg(_zh, en, id) {
+  if (currentLang === "en") return en;
+  return id || BG_ID[en] || en;
 }
 
 void chrome.storage.local
   .get(PANEL_LANG_KEY)
   .then((res) => {
     const l = res?.[PANEL_LANG_KEY];
-    if (l === "zh" || l === "en") {
+    if (l === "id" || l === "en") {
       currentLang = l;
+    } else if (l === "zh") {
+      currentLang = "id";
+      void chrome.storage.local.set({ [PANEL_LANG_KEY]: "id" });
     }
   })
   .catch(() => {});
@@ -35,8 +78,10 @@ void chrome.storage.local
 chrome.storage?.onChanged?.addListener((changes, areaName) => {
   if (areaName !== "local") return;
   const nextLang = changes?.[PANEL_LANG_KEY]?.newValue;
-  if (nextLang === "zh" || nextLang === "en") {
+  if (nextLang === "id" || nextLang === "en") {
     currentLang = nextLang;
+  } else if (nextLang === "zh") {
+    currentLang = "id";
   }
 });
 
@@ -63,7 +108,7 @@ const pendingNoteRpc = new Map();
 function callNoteRpc(payload, timeoutMs = 12000) {
   if (connectionStatus !== "connected") {
     return Promise.reject(
-      new Error(trBg("尚未连接到本地叠号桌面端", "Not connected to Diehao Desktop"))
+      new Error(trBg("尚未连接到本地叠号桌面端", "Not connected to Ant Multi AI Desktop"))
     );
   }
   const requestId = `note_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -442,7 +487,7 @@ async function connectWs(force = false) {
     for (const entry of pendingNoteRpc.values()) {
       clearTimeout(entry.timer);
       entry.reject(
-        new Error(trBg("与叠号桌面端的连接已断开", "Disconnected from Diehao Desktop"))
+        new Error(trBg("与叠号桌面端的连接已断开", "Disconnected from Ant Multi AI Desktop"))
       );
     }
     pendingNoteRpc.clear();
@@ -459,7 +504,7 @@ async function connectWs(force = false) {
         pendingUserPrompt: null,
         error:
           ev?.reason ||
-          trBg("与叠号桌面端的连接已断开", "Disconnected from Diehao Desktop"),
+          trBg("与叠号桌面端的连接已断开", "Disconnected from Ant Multi AI Desktop"),
       };
     }
     void cleanupAutomationSession();
@@ -472,7 +517,7 @@ async function connectWs(force = false) {
   socket.addEventListener("error", () => {
     if (ws !== socket) return;
     if (connectionStatus === "connecting") {
-      lastError = trBg("无法连接到本地叠号桌面端", "Unable to connect to Diehao Desktop");
+      lastError = trBg("无法连接到本地叠号桌面端", "Unable to connect to Ant Multi AI Desktop");
     }
   });
 }
@@ -603,8 +648,8 @@ function currentOverlayLabel(actionDetail) {
   const who = acc ? acc.alias : "AI";
   const engineTag = activeEngine === "cdp" ? "CDP" : "DOM";
   return actionDetail
-    ? trBg(`叠号 (${engineTag}) · ${who}：${actionDetail}`, `Diehao (${engineTag}) · ${who}: ${actionDetail}`)
-    : trBg(`叠号 (${engineTag}) · ${who} 正在操控页面…`, `Diehao (${engineTag}) · ${who} controlling page…`);
+    ? trBg(`叠号 (${engineTag}) · ${who}：${actionDetail}`, `Ant Multi AI (${engineTag}) · ${who}: ${actionDetail}`, `Ant Multi AI (${engineTag}) · ${who}: ${actionDetail}`)
+    : trBg(`叠号 (${engineTag}) · ${who} 正在操控页面…`, `Ant Multi AI (${engineTag}) · ${who} controlling page…`, `Ant Multi AI (${engineTag}) · ${who} mengontrol halaman…`);
 }
 
 chrome.webNavigation?.onCommitted?.addListener((details) => {
@@ -697,7 +742,8 @@ async function collectTabSnapshot(tabId, opts = {}) {
     throw new Error(
       trBg(
         `当前页面不支持读取或操作 (${tab.url || "restricted"})`,
-        `This page does not allow reading or automation (${tab.url || "restricted"})`
+        `This page does not allow reading or automation (${tab.url || "restricted"})`,
+        `Halaman ini tidak mengizinkan pembacaan atau otomatisasi (${tab.url || "terbatas"})`
       )
     );
   }
@@ -1125,7 +1171,8 @@ async function handleServerMessage(msg) {
           mode: "takeover",
           label: trBg(
             `高危操作待确认：${msg.approval?.actionLabel || ""}`,
-            `Approval needed: ${msg.approval?.actionLabel || ""}`
+            `Approval needed: ${msg.approval?.actionLabel || ""}`,
+            `Perlu persetujuan: ${msg.approval?.actionLabel || ""}`
           ),
         });
       }
@@ -1272,7 +1319,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (connectionStatus !== "connected") {
       sendResponse({
         ok: false,
-        error: trBg("尚未连接到本地叠号桌面端", "Not connected to Diehao Desktop"),
+        error: trBg("尚未连接到本地叠号桌面端", "Not connected to Ant Multi AI Desktop"),
       });
       return false;
     }
@@ -1458,7 +1505,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           append: isAppend,
           sourceLabel: trBg(
             `浏览器 · ${String(snap.title || "").slice(0, 28) || "剪藏"}`,
-            `Browser · ${String(snap.title || "").slice(0, 28) || "Clip"}`
+            `Browser · ${String(snap.title || "").slice(0, 28) || "Clip"}`,
+            `Peramban · ${String(snap.title || "").slice(0, 28) || "Cuplikan"}`
           ),
         });
         sendResponse(res);

@@ -274,7 +274,7 @@
     if (kind === "press_key") {
       const key = String(action?.key || "").trim();
       if (!key) {
-        return { ok: false, error: "按键名称不能为空" };
+        return { ok: false, error: "Nama tombol tidak boleh kosong" };
       }
       const target = document.activeElement || document.body;
       const mods = new Set(
@@ -301,7 +301,7 @@
     if (!el) {
       return {
         ok: false,
-        error: `未找到目标元素 (${action?.elementId || action?.element_id || "?"})，请先 observe 刷新快照。`,
+        error: `Elemen tujuan tidak ditemukan (${action?.elementId || action?.element_id || "?"}); jalankan observe untuk memuat ulang snapshot dulu.`,
       };
     }
 
@@ -351,7 +351,7 @@
         options.find((o) => trimText(o.textContent, 120) === targetVal) ||
         options.find((o) => trimText(o.textContent, 120).includes(targetVal));
       if (!matched) {
-        return { ok: false, error: `下拉框中未找到选项: ${targetVal}` };
+        return { ok: false, error: `Pilihan tidak ditemukan dalam dropdown: ${targetVal}` };
       }
       el.value = matched.value;
       el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -359,7 +359,7 @@
       return { ok: true, detail: `selected ${matched.value}` };
     }
 
-    return { ok: false, error: `不支持的页面动作类型: ${kind}` };
+    return { ok: false, error: `Jenis tindakan halaman tidak didukung: ${kind}` };
   }
 
   function setRedaction(enabled) {

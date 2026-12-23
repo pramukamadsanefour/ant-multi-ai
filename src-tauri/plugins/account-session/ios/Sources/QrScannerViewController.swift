@@ -68,7 +68,7 @@ final class QrScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     view.addSubview(hintLabel)
 
     let cancelBtn = UIButton(type: .system)
-    cancelBtn.setTitle(AccountSessionLanguage.text("取消", "Cancel"), for: .normal)
+    cancelBtn.setTitle(AccountSessionLanguage.text("取消", "Cancel", "Batal"), for: .normal)
     cancelBtn.setTitleColor(.white, for: .normal)
     cancelBtn.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
     cancelBtn.backgroundColor = UIColor.black.withAlphaComponent(0.55)
@@ -78,7 +78,7 @@ final class QrScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     view.addSubview(cancelBtn)
 
     let titleLbl = UILabel()
-    titleLbl.text = AccountSessionLanguage.text("扫码同步", "QR Sync")
+    titleLbl.text = AccountSessionLanguage.text("扫码同步", "QR Sync", "Sinkronisasi QR")
     titleLbl.textColor = .white
     titleLbl.font = .systemFont(ofSize: 17, weight: .semibold)
     titleLbl.translatesAutoresizingMaskIntoConstraints = false

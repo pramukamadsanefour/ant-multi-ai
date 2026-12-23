@@ -15,11 +15,19 @@ function localizeProviderShortName(prov: Pick<ProviderInfo, "shortName"> | null 
 
 function localizeAccountAlias(alias: string | null | undefined): string {
   const clean = (alias ?? "").trim();
-  // "待登录账号" adalah penanda auto_alias dari backend untuk akun yang
-  // belum login; tampilkan terjemahannya, jangan ubah alias aslinya.
+  // Penanda auto_alias backend lama (Mandarin) ditampilkan Indonesianya;
+  // alias buatan pengguna tidak diubah.
   if (clean === "已登录账号" || clean === "待登录账号") {
     return t(clean);
   }
+  const legacyNumbered = /^账号\s*(\d+)$/.exec(clean);
+  if (legacyNumbered) {
+    return `Akun ${legacyNumbered[1]}`;
+  }
+  if (clean === "我") return "Saya";
+  if (clean === "助手") return "Asisten";
+  if (clean === "成员") return "Anggota";
+  if (clean === "指挥官") return "Komandan";
   return alias ?? "";
 }
 import "./styles.css";
@@ -1383,21 +1391,24 @@ const PROVIDER_LOGOS: Record<string, ProviderLogoSpec> = {
   dot: { src: "/logos/dot.png", fullBleed: false },
 };
 
+// Preset bawaan ditulis langsung dalam Bahasa Indonesia agar yang tersimpan
+// dan terkirim ke prompt tidak pernah Mandarin. Preset lama yang persis sama
+// dengan versi Mandarin sebelumnya dimigrasi di backend (storage.rs).
 const GROUP_SKILL_PRESETS: Array<Omit<GroupSharedSkill, "id" | "enabled">> = [
   {
-    name: "极致简洁中文",
-    description: "约束各成员直接给结论和关键点，禁止寒暄和铺垫。",
-    content: "统一使用简体中文回复；直接给结论、关键依据和可执行方案，禁止客套和冗余铺垫。",
+    name: "Bahasa Indonesia ringkas",
+    description: "Setiap anggota langsung memberi kesimpulan dan poin kunci, tanpa basa-basi atau pembukaan bertele-tele.",
+    content: "Selalu balas dalam Bahasa Indonesia; langsung beri kesimpulan, bukti kunci, dan rencana yang bisa dijalankan, tanpa basa-basi dan pembukaan berlebihan.",
   },
   {
-    name: "架构与风险评审",
-    description: "从稳定性、边界情况、安全性和性能四个维度输出意见。",
-    content: "分析技术方案时优先检查边界情况、并发竞争、权限安全与资源占用，明确指出取舍与潜在风险。",
+    name: "Tinjauan arsitektur dan risiko",
+    description: "Beri pendapat dari empat sisi: stabilitas, kasus batas, keamanan, dan kinerja.",
+    content: "Saat menganalisis rancangan teknis, periksa lebih dulu kasus batas, persaingan konkurensi, keamanan izin, dan pemakaian sumber daya; sebutkan dengan jelas pertimbangan dan risiko potensialnya.",
   },
   {
-    name: "交叉事实核查",
-    description: "要求先指出前序发言或前提中的漏洞，再补充新结论。",
-    content: "若共享上下文或前序成员发言存在矛盾、假设漏洞或遗漏，请先指出修正，再给出补充判断。",
+    name: "Pemeriksaan fakta silang",
+    description: "Minta anggota menunjukkan celah pada pernyataan atau premis sebelumnya sebelum menambah kesimpulan baru.",
+    content: "Jika konteks bersama atau pernyataan anggota sebelumnya mengandung pertentangan, celah asumsi, atau kekurangan, tunjukkan dan perbaiki dulu, baru berikan penilaian tambahan.",
   },
 ];
 
@@ -1414,8 +1425,8 @@ const BRAIN_MODEL_PRESETS: Array<{
 }> = [
   {
     presetId: "magpie",
-    label: "Magpie 本地",
-    name: "内置大脑",
+    label: "Magpie lokal",
+    name: "Otak bawaan",
     baseUrl: "http://127.0.0.1:3425/v1",
     model: "claude-sonnet-4",
     supportsVision: true,
@@ -1423,7 +1434,7 @@ const BRAIN_MODEL_PRESETS: Array<{
   {
     presetId: "openai",
     label: "OpenAI",
-    name: "内置大脑",
+    name: "Otak bawaan",
     baseUrl: "https://api.openai.com/v1",
     model: "gpt-4o",
     supportsVision: true,
@@ -1431,15 +1442,15 @@ const BRAIN_MODEL_PRESETS: Array<{
   {
     presetId: "openrouter",
     label: "OpenRouter",
-    name: "内置大脑",
+    name: "Otak bawaan",
     baseUrl: "https://openrouter.ai/api/v1",
     model: "anthropic/claude-sonnet-4",
     supportsVision: true,
   },
   {
     presetId: "gemini",
-    label: "Gemini 兼容",
-    name: "内置大脑",
+    label: "Gemini kompatibel",
+    name: "Otak bawaan",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     model: "gemini-2.5-pro",
     supportsVision: true,
@@ -1447,15 +1458,15 @@ const BRAIN_MODEL_PRESETS: Array<{
   {
     presetId: "deepseek",
     label: "DeepSeek",
-    name: "内置大脑",
+    name: "Otak bawaan",
     baseUrl: "https://api.deepseek.com/v1",
     model: "deepseek-chat",
     supportsVision: false,
   },
   {
     presetId: "ollama",
-    label: "Ollama 本地",
-    name: "内置大脑",
+    label: "Ollama lokal",
+    name: "Otak bawaan",
     baseUrl: "http://127.0.0.1:11434/v1",
     model: "qwen2.5vl:7b",
     supportsVision: true,
@@ -1508,7 +1519,7 @@ const EXTERNAL_AGENT_PRESETS: Array<{
   },
   {
     presetId: "gemini",
-    label: "Gemini 兼容",
+    label: "Gemini kompatibel",
     kind: "openai_api",
     name: "Gemini-2.5-Pro",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -1519,7 +1530,7 @@ const EXTERNAL_AGENT_PRESETS: Array<{
   },
   {
     presetId: "ollama",
-    label: "Ollama 本地",
+    label: "Ollama lokal",
     kind: "openai_api",
     name: "Ollama-Qwen",
     baseUrl: "http://127.0.0.1:11434/v1",
@@ -1682,7 +1693,7 @@ function searchAllMessages(state: ManagerSnapshot, rawQuery: string, limit = 24)
     const ext = extMap.get(dc.accountUuid);
     const prov = provMap.get(pid);
     const title = acc?.alias || ext?.name || dc.accountUuid;
-    const badge = prov?.shortName || pid;
+    const badge = prov ? localizeProviderShortName(prov) : pid;
 
     for (let i = dc.messages.length - 1; i >= 0; i -= 1) {
       const m = dc.messages[i];
@@ -4677,9 +4688,9 @@ function renderProviderLogo(provider: ProviderInfo, extraClass = ""): string {
   const cfg = PROVIDER_LOGOS[provider.id];
   if (cfg) {
     const cls = `${extraClass} ${cfg.fullBleed ? "full-bleed" : ""} ${cfg.monoDark ? "mono-dark-logo" : ""}`.trim();
-    return `<img src="${cfg.src}" alt="${escapeHtml(provider.shortName)}" class="${cls}" draggable="false" />`;
+    return `<img src="${cfg.src}" alt="${escapeHtml(localizeProviderShortName(provider))}" class="${cls}" draggable="false" />`;
   }
-  const initial = Array.from(provider.shortName.trim())[0]?.toUpperCase() || "A";
+  const initial = Array.from(localizeProviderShortName(provider).trim())[0]?.toUpperCase() || "A";
   const color = provider.isCustom ? customProviderBadgeColor(provider.id) : "";
   const styleAttr = color ? ` style="background:${color};color:#fff"` : "";
   return `<span class="group-provider-tag ${escapeHtml(extraClass)}"${styleAttr}>${escapeHtml(initial)}</span>`;
@@ -6967,14 +6978,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 <div class="skill-card-head">
                   <label class="skill-toggle-label">
                     <input type="checkbox" data-toggle-skill-id="${escapeHtml(s.id)}" ${s.enabled ? "checked" : ""} ${saving ? "disabled" : ""} />
-                    <span class="skill-card-name">${escapeHtml(s.name)}</span>
+                    <span class="skill-card-name">${escapeHtml(tBackendContent(s.name))}</span>
                   </label>
                   <div class="skill-card-ops">
                     <button class="mini-btn" data-edit-skill-id="${escapeHtml(s.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("编辑")}</button>
                     <button class="mini-btn danger-text" data-delete-skill-id="${escapeHtml(s.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("删除")}</button>
                   </div>
                 </div>
-                <div class="skill-card-desc">${escapeHtml(s.description || s.content)}</div>
+                <div class="skill-card-desc">${escapeHtml(tBackendContent(s.description || s.content))}</div>
               </div>
             `
               )
@@ -21122,7 +21133,7 @@ function renderImChannelsSettingsCard(
           .map((ch) => {
             const st = statusMap.get(ch.id);
             const pillCls = st?.connected ? "ok" : st?.lastError ? "err" : "";
-            const pillTxt = st?.stateLabel || (ch.enabled ? t("正在运行") : t("已停用"));
+            const pillTxt = st?.stateLabel ? tBackend(st.stateLabel) : ch.enabled ? t("正在运行") : t("已停用");
             const kindLbl = ch.kind === "wechat_ilink" ? t("微信 iLink") : t("QQ 机器人");
             let targetDesc = t("绑定：未选择目标");
             if (ch.targetKind === "group" && ch.targetGroupId) {
